@@ -1,5 +1,5 @@
 (defsystem "http-backend-dexador"
-  :version "0.2.5"
+  :version "0.2.6"
   :description "dexador sync backend for http-protocol"
   :author "egao1980"
   :license "MIT"
@@ -10,6 +10,8 @@
                ;; its own 0.9.16 (#172); the backend checks the loaded version
                ;; instead (*dexador-absolute-form*).
                "dexador"
+               ;; dexador's chunked body stream: LISTEN checks its chunk buffer (#43)
+               "chunga"
                "bordeaux-threads" "trivial-gray-streams"
                ;; off Windows dexador talks TLS through cl+ssl; the backend binds
                ;; its *default-unwrap-stream-p* (on Windows dexador uses WinHTTP)
@@ -45,7 +47,8 @@
                (:file "https-proxy-test")
                (:file "proxy-live-test")
                (:file "request-body-test")
-               (:file "redirect-history-test"))
+               (:file "redirect-history-test")
+               (:file "listen-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

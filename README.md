@@ -93,6 +93,12 @@ global pool and was never reused). Closed before the end, the connection is
 closed instead: dexador would pool it with unread body octets still on the
 wire.
 
+`listen` on a streamed body never blocks and never fails: it is true when
+an octet is buffered or already on the wire. dexador's keep-alive streams
+have no `listen` of their own, and chunga's waits for the next chunk; the
+backend asks the socket and the chunk buffer instead (#43). http-protocol's
+live reads (SSE, `stream-read-available`) rely on it.
+
 dexador resends a request once on a new connection when a reused one fails,
 read timeouts included, and does not look at the method. POST, PATCH and
 the other non-idempotent methods (RFC 9110 §9.2.2) therefore never start on

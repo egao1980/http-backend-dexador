@@ -441,9 +441,48 @@
       (setf (body-stream-eof-p stream) t))
     pos))
 
+;;; LISTEN on dexador's body streams (#43). dexador's keep-alive streams
+;;; define no STREAM-LISTEN (CL:LISTEN signals NO-APPLICABLE-METHOD), and
+;;; chunga's refills its chunk buffer, which blocks until the next chunk.
+;;; %SOURCE-LISTEN never blocks: true only when an octet is buffered or
+;;; already on the wire. The keep-alive slots and chunga's buffer check
+;;; are internal; dexador 0.9.16 and chunga 1.1.9 have them.
+
+(defun %gray-listen-p (stream)
+  "True unless STREAM is a Gray stream with no STREAM-LISTEN method."
+  (or (not (typep stream 'trivial-gray-streams:fundamental-stream))
+      (and (compute-applicable-methods #'trivial-gray-streams:stream-listen
+                                       (list stream))
+           t)))
+
+(defgeneric %source-listen (source)
+  (:documentation "Like CL:LISTEN on SOURCE, dexador's body stream, but never
+   blocks and never fails: NIL when SOURCE cannot tell.")
+  (:method ((source stream))
+    (and (%gray-listen-p source)
+         (open-stream-p source)
+         (listen source)
+         t))
+  (:method ((source chunga:chunked-input-stream))
+    ;; Buffered octets of the current chunk only: a new chunk may have
+    ;; only part of its size line on the wire yet.
+    (and (chunga:chunked-stream-input-chunking-p source)
+         (chunga::chunked-input-available-p source)
+         t))
+  (:method ((source dexador.keep-alive-stream:keep-alive-stream))
+    ;; Content-Length body: the stream slot is NIL once END octets are read.
+    (let ((inner (dexador.keep-alive-stream:keep-alive-stream-stream source)))
+      (and inner
+           (plusp (dexador.keep-alive-stream::keep-alive-stream-end source))
+           (%source-listen inner))))
+  (:method ((source dexador.keep-alive-stream:keep-alive-chunked-stream))
+    (and (dexador.keep-alive-stream:keep-alive-stream-stream source)
+         (%source-listen (dexador.keep-alive-stream::chunga-stream source)))))
+
 (defmethod trivial-gray-streams:stream-listen ((stream dexador-body-stream))
   (and (not (body-stream-eof-p stream))
-       (%call-body-io stream (lambda () (listen (body-stream-source stream))))))
+       (open-stream-p stream)
+       (%call-body-io stream (lambda () (%source-listen (body-stream-source stream))))))
 
 (defmethod close ((stream dexador-body-stream) &key abort)
   (when (open-stream-p stream)
