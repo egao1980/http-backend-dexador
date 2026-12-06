@@ -94,10 +94,10 @@ closed instead: dexador would pool it with unread body octets still on the
 wire.
 
 `listen` on a streamed body never blocks and never fails: it is true when
-an octet is buffered or already on the wire. dexador's keep-alive streams
-have no `listen` of their own, and chunga's waits for the next chunk; the
-backend asks the socket and the chunk buffer instead (#43). http-protocol's
-live reads (SSE, `stream-read-available`) rely on it.
+an octet is buffered or already on the wire. That comes from dexador
+0.9.16.2 (egao1980/dexador fork): its body streams have a `listen` that
+does not wait for the next chunk (#43, #45). http-protocol's live reads (SSE, `stream-read-available`)
+rely on it.
 
 dexador resends a request once on a new connection when a reused one fails,
 read timeouts included, and does not look at the method. POST, PATCH and

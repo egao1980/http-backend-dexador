@@ -1,17 +1,12 @@
 (defsystem "http-backend-dexador"
-  :version "0.2.6"
+  :version "0.2.7"
   :description "dexador sync backend for http-protocol"
   :author "egao1980"
   :license "MIT"
   :depends-on ((:version "http-protocol" "0.4.5")
-               ;; Wants dexador 0.9.16.1 (egao1980/dexador fork: absolute-form to an
-               ;; HTTP proxy, #23). (:version "dexador" "0.9.16.1") makes cl-repo pull
-               ;; uiop:3.1.1 and fail (cl-repository#171), and a client image keeps
-               ;; its own 0.9.16 (#172); the backend checks the loaded version
-               ;; instead (*dexador-absolute-form*).
-               "dexador"
-               ;; dexador's chunked body stream: LISTEN checks its chunk buffer (#43)
-               "chunga"
+               ;; egao1980/dexador fork: absolute-form to an HTTP proxy (0.9.16.1, #23),
+               ;; non-blocking LISTEN on body streams (0.9.16.2, #45).
+               (:version "dexador" "0.9.16.2")
                "bordeaux-threads" "trivial-gray-streams"
                ;; off Windows dexador talks TLS through cl+ssl; the backend binds
                ;; its *default-unwrap-stream-p* (on Windows dexador uses WinHTTP)

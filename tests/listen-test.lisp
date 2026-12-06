@@ -15,7 +15,8 @@
 (defun %held-back-server (framing first rest)
   "Loopback origin for one keep-alive request: answers 200 with FIRST,
    then waits until released, then sends REST. FRAMING is :chunked (one
-   chunk each) or :length. → (values port thread release)."
+   chunk each), :chunked-close (same, Connection: close) or :length.
+   → (values port thread release)."
   (let* ((server (usocket:socket-listen "127.0.0.1" 0
                                         :reuse-address t
                                         :element-type '(unsigned-byte 8)))
@@ -41,16 +42,19 @@
                                         'string
                                         (%crlf "HTTP/1.1 200 OK"
                                                "Content-Type: text/event-stream"
-                                               (if (eq framing :chunked)
-                                                   "Transfer-Encoding: chunked"
+                                               (if (eq framing :length)
                                                    (format nil "Content-Length: ~D"
-                                                           (+ (length first) (length rest))))
+                                                           (+ (length first) (length rest)))
+                                                   "Transfer-Encoding: chunked")
+                                               (if (eq framing :chunked-close)
+                                                   "Connection: close"
+                                                   "Connection: keep-alive")
                                                "" "")
-                                        (if (eq framing :chunked) (chunk first) first)))
+                                        (if (eq framing :length) first (chunk first))))
                                   (loop repeat 100 until (car release) do (sleep 0.05))
-                                  (put (if (eq framing :chunked)
-                                           (concatenate 'string (chunk rest) "0" crlf crlf)
-                                           rest)))
+                                  (put (if (eq framing :length)
+                                           rest
+                                           (concatenate 'string (chunk rest) "0" crlf crlf))))
                              (ignore-errors (close stream))
                              (ignore-errors (usocket:socket-close client)))))
                     (usocket:socket-close server))
@@ -99,8 +103,8 @@
 (deftest streamed-keep-alive-body-listens
   #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
   #-(or windows win32)
-  (dolist (framing '(:chunked :length))
-    (testing (format nil "~(~A~) keep-alive body, origin holds back the second event" framing)
+  (dolist (framing '(:chunked :chunked-close :length))
+    (testing (format nil "~(~A~) body, origin holds back the second event" framing)
       (let ((r (%listen-run framing)))
         (ok (null (getf r :error)) (format nil "no error: ~A" (getf r :error)))
         (unless (getf r :error)
