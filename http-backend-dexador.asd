@@ -1,5 +1,5 @@
 (defsystem "http-backend-dexador"
-  :version "0.2.7"
+  :version "0.2.8"
   :description "dexador sync backend for http-protocol"
   :author "egao1980"
   :license "MIT"
@@ -7,6 +7,8 @@
                ;; egao1980/dexador fork: absolute-form to an HTTP proxy (0.9.16.1, #23),
                ;; non-blocking LISTEN on body streams (0.9.16.2, #45).
                (:version "dexador" "0.9.16.2")
+               ;; its socket conditions map to http-connection-error (#22)
+               "usocket"
                "bordeaux-threads" "trivial-gray-streams"
                ;; off Windows dexador talks TLS through cl+ssl; the backend binds
                ;; its *default-unwrap-stream-p* (on Windows dexador uses WinHTTP)
@@ -43,7 +45,8 @@
                (:file "proxy-live-test")
                (:file "request-body-test")
                (:file "redirect-history-test")
-               (:file "listen-test"))
+               (:file "listen-test")
+               (:file "transport-errors-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

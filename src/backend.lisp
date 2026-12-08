@@ -192,6 +192,55 @@
              (search "TIMEOUT" (symbol-name type) :test #'char-equal))
         (%winhttp-timeout-p condition))))
 
+(defun %condition-text (condition)
+  "CONDITION's report, or its type when the report itself fails."
+  (or (ignore-errors (princ-to-string condition))
+      (princ-to-string (type-of condition))))
+
+(defun %winhttp-error-code (condition)
+  "The code of a winhttp WIN-ERROR, or NIL for any other condition."
+  (let* ((pkg (find-package :winhttp))
+         (type (and pkg (find-symbol "WIN-ERROR" pkg)))
+         (code (and pkg (find-symbol "WIN-ERROR-CODE" pkg))))
+    (and type code (find-class type nil) (typep condition type) (fboundp code)
+         (funcall code condition))))
+
+(defparameter +winhttp-tls-codes+
+  '(12037 12038 12044 12045 12057 12169 12175 12179)
+  "WinHTTP errors about the TLS session or the server certificate: cert date
+   and CN invalid, client cert needed, invalid CA, revocation, invalid cert,
+   secure failure, cert wrong usage.")
+
+(defun %transport-condition (condition)
+  "The http-protocol condition for CONDITION, a failure dexador, usocket,
+   cl+ssl, WinHTTP or the socket stream let through (#22, #31), or NIL to
+   leave it as it is. A TLS failure (cl+ssl's, other than a socket failure
+   seen through its Lisp BIO, or WinHTTP's) → HTTP-TLS-ERROR; a socket,
+   resolver or stream failure → HTTP-CONNECTION-ERROR. The message keeps the
+   original report (for TLS the OpenSSL reason, such as \"certificate verify
+   failed\"). http-protocol conditions and timeouts are not touched."
+  (flet ((make (type)
+           (make-condition type
+                           :message (format nil "dexador: ~A: ~A"
+                                            (type-of condition)
+                                            (%condition-text condition)))))
+    (cond ((typep condition 'http-error) nil)
+          ((%timeout-error-p condition) nil)
+          #-(or windows win32)
+          ((%lisp-bio-failure-p condition) (make 'http-connection-error))
+          #-(or windows win32)
+          ((typep condition 'cl+ssl::ssl-error) (make 'http-tls-error))
+          ((let ((code (%winhttp-error-code condition)))
+             (and code (member code +winhttp-tls-codes+)))
+           (make 'http-tls-error))
+          ((%winhttp-error-code condition) (make 'http-connection-error))
+          ((or (typep condition 'usocket:socket-error)
+               (typep condition 'usocket:ns-error)
+               (typep condition 'stream-error)
+               #+sbcl (typep condition 'sb-bsd-sockets:socket-error))
+           (make 'http-connection-error))
+          (t nil))))
+
 (defun %dexador-seconds (seconds)
   "Whole seconds for dexador (>= 1 when a deadline is set).
    usocket's :receive-timeout on SBCL/Windows multiplies by 1000 and binds a
@@ -661,7 +710,8 @@
    the caller's Content-Type, so a request with a Content-Type and no body
    (S3's CreateMultipartUpload, whose signature covers the header) goes as
    an empty octet body: dexador then writes the header and Content-Length:
-   0. On Windows dexador's WinHTTP backend sends octets and headers as they
+   0. A body with no Content-Type gets a NIL-valued one, so dexador writes
+   none (#35). On Windows dexador's WinHTTP backend sends octets and headers as they
    are."
   #+(or windows win32) (values content headers)
   #-(or windows win32)
@@ -682,6 +732,11 @@
            (values content
                    (substitute (cons (car entry) (concatenate 'string " " type))
                                entry headers :test #'eq)))
+          ((and content (null entry) (typep content '(or string vector)))
+           ;; No Content-Type given: dexador would write text/plain (#35).
+           ;; A header with a NIL value makes it write none, as requests
+           ;; and httpx send a raw body.
+           (values content (append headers (list (cons "content-type" nil)))))
           (t
            (values content headers)))))
 
@@ -777,6 +832,40 @@
                                       (%redirect-request status url next method headers content))
                  (setf url next))))))
 
+(defun %sleep-before-retry (seconds)
+  (when (and seconds (plusp seconds))
+    (sleep seconds)))
+
+(defun %send-with-retry (request client thunk)
+  "Call THUNK (one request with its redirects, → (values response
+   failed-p)) under the request's or client's HTTP-RETRY policy, as
+   http-backend-async's SEND does (#22). A retryable status (by
+   RETRY-SHOULD-RETRY-P) drops the response, closing a streamed body, and
+   tries again after RETRY-DELAY-SECONDS (Retry-After when the policy
+   respects it); so does an HTTP-ERROR the policy retries (a connection,
+   TLS or timeout failure on a method it allows). When the tries run out the
+   last response is returned, or the last condition signalled."
+  (let ((retry (effective-retry request client))
+        (method (http-request-method request)))
+    (loop for attempt from 1
+          do (multiple-value-bind (res failed)
+                 (handler-case (funcall thunk)
+                   (http-error (e)
+                     (if (retry-should-retry-p retry attempt method :condition e)
+                         (progn (%sleep-before-retry (retry-delay-seconds retry attempt))
+                                nil)
+                         (error e))))
+               (when res
+                 (if (retry-should-retry-p retry attempt method
+                                           :status (response-status res)
+                                           :response res)
+                     (let ((body (response-body res)))
+                       (when (streamp body)
+                         (ignore-errors (close body)))
+                       (%sleep-before-retry
+                        (retry-delay-seconds retry attempt :response res)))
+                     (return (values res failed))))))))
+
 (defmethod send ((backend dexador-backend) client request &key)
   ;; Dexador is HTTP/1.1 only — refuse forced HTTP/2 up front.
   (ensure-http-version-available
@@ -857,6 +946,10 @@
                                :keep-alive t
                                :use-connection-pool t)))
                          (values body status resp-headers uri nil))
+                     ;; The SOCKS5 proxy refused: no response from the origin.
+                     (dexador.error:socks5-proxy-request-failed (e)
+                       (error 'http-connection-error
+                              :message (format nil "dexador: ~A" (%condition-text e))))
                      (dexador:http-request-failed (e)
                        (values (dexador:response-body e)
                                (dexador:response-status e)
@@ -887,19 +980,25 @@
                                       :history history
                                       :http-version :http/1.1
                                       :request request)))))
-            (handler-bind
-                ((error
-                  (lambda (c)
-                    (when (and (%timeout-error-p c)
-                               (not (typep c 'http-timeout-error)))
-                      (error 'http-timeout-error
-                             :message (princ-to-string c))))))
-              (multiple-value-bind (res failed)
-                  (%call-with-timeouts
-                   (lambda ()
-                     (%follow-redirects #'call #'finish
-                                        url method headers content max-redirects))
-                   :total total :read explicit-read :lisp-bio lisp-bio)
-                (if (and failed (http-request-raise-for-status request))
-                    (raise-for-status res)
-                    res)))))))))
+            (multiple-value-bind (res failed)
+                (%send-with-retry
+                 request client
+                 (lambda ()
+                   (handler-bind
+                       ((error
+                         (lambda (c)
+                           (when (and (%timeout-error-p c)
+                                      (not (typep c 'http-timeout-error)))
+                             (error 'http-timeout-error
+                                    :message (princ-to-string c)))
+                           (let ((mapped (%transport-condition c)))
+                             (when mapped
+                               (error mapped))))))
+                     (%call-with-timeouts
+                      (lambda ()
+                        (%follow-redirects #'call #'finish
+                                           url method headers content max-redirects))
+                      :total total :read explicit-read :lisp-bio lisp-bio))))
+              (if (and failed (http-request-raise-for-status request))
+                  (raise-for-status res)
+                  res))))))))
