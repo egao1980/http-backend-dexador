@@ -5,8 +5,9 @@
   :license "MIT"
   :depends-on ((:version "http-protocol" "0.4.5")
                ;; egao1980/dexador fork: absolute-form to an HTTP proxy (0.9.16.1, #23),
-               ;; non-blocking LISTEN on body streams (0.9.16.2, #45).
-               (:version "dexador" "0.9.16.2")
+               ;; non-blocking LISTEN on body streams (0.9.16.2, #45), refused
+               ;; CONNECT, no resend on a read timeout, NIL Content-Type (0.9.16.3).
+               (:version "dexador" "0.9.16.3")
                ;; its socket conditions map to http-connection-error (#22)
                "usocket"
                "bordeaux-threads" "trivial-gray-streams"

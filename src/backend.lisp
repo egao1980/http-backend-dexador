@@ -211,6 +211,17 @@
    and CN invalid, client cert needed, invalid CA, revocation, invalid cert,
    secure failure, cert wrong usage.")
 
+(defun %proxy-refusal-p (condition)
+  "True when CONDITION, a dexador HTTP-REQUEST-FAILED, is the proxy's answer
+   rather than the origin's: a refused CONNECT (HTTP-PROXY-CONNECT-FAILED,
+   dexador 0.9.16.3, #30) or a failed SOCKS5 connect. Looked up by name, so
+   an older dexador still loads."
+  (flet ((is (name)
+           (let ((type (find-symbol name :dexador.error)))
+             (and type (find-class type nil) (typep condition type)))))
+    (or (is "HTTP-PROXY-CONNECT-FAILED")
+        (is "SOCKS5-PROXY-REQUEST-FAILED"))))
+
 (defun %transport-condition (condition)
   "The http-protocol condition for CONDITION, a failure dexador, usocket,
    cl+ssl, WinHTTP or the socket stream let through (#22, #31), or NIL to
@@ -234,6 +245,11 @@
              (and code (member code +winhttp-tls-codes+)))
            (make 'http-tls-error))
           ((%winhttp-error-code condition) (make 'http-connection-error))
+          ((typep condition (quote end-of-file))
+           ;; dexador 0.9.16.3: the connection ended before the response head.
+           (make-condition (quote http-incomplete-response)
+                           :message (format nil "dexador: connection closed before the response: ~A"
+                                            (%condition-text condition))))
           ((or (typep condition 'usocket:socket-error)
                (typep condition 'usocket:ns-error)
                (typep condition 'stream-error)
@@ -399,7 +415,8 @@
    TAKE-POOLED NIL (a non-idempotent method): THUNK starts from an empty pool,
    so dexador opens a fresh connection, and the connection it keeps goes
    into POOL afterwards. dexador resends a request once when a reused
-   connection fails, timeouts included, with no method check; a request
+   connection fails (since 0.9.16.3 not after a read timeout), with no
+   method check; a request
    that never starts on a reused connection is never resent (RFC 9110
    §9.2.2)."
   (if take-pooled
@@ -690,6 +707,12 @@
          (equalp octets (babel:string-to-octets text :encoding :utf-8))
          text)))
 
+(defvar *dexador-nil-content-type*
+  (let ((system (asdf:find-system "dexador" nil)))
+    (and system (asdf:version-satisfies system "0.9.16.3") t))
+  "True when the loaded dexador's WinHTTP backend sends no Content-Type for a
+   header with a NIL value (0.9.16.3, #35). An older one signals on it.")
+
 (defun %dexador-content (content headers)
   "CONTENT and HEADERS as dexador must get them to send CONTENT as it is
    (#32), and a Content-Type with no CONTENT (#36). → (values content headers)
@@ -711,9 +734,18 @@
    (S3's CreateMultipartUpload, whose signature covers the header) goes as
    an empty octet body: dexador then writes the header and Content-Length:
    0. A body with no Content-Type gets a NIL-valued one, so dexador writes
-   none (#35). On Windows dexador's WinHTTP backend sends octets and headers as they
-   are."
-  #+(or windows win32) (values content headers)
+   none (#35); on Windows too, where dexador's WinHTTP backend otherwise
+   sends octets and headers as they are."
+  #+(or windows win32)
+  (values content
+          (if (and content
+                   *dexador-nil-content-type*
+                   (typep content '(or string vector))
+                   (null (assoc "content-type" headers :test #'string-equal)))
+              ;; dexador 0.9.16.3 sends no Content-Type for a NIL value (#35);
+              ;; without one it adds application/octet-stream.
+              (append headers (list (cons "content-type" nil)))
+              headers))
   #-(or windows win32)
   (let* ((entry (assoc "content-type" headers :test #'string-equal))
          (type (cdr entry))
@@ -946,11 +978,10 @@
                                :keep-alive t
                                :use-connection-pool t)))
                          (values body status resp-headers uri nil))
-                     ;; The SOCKS5 proxy refused: no response from the origin.
-                     (dexador.error:socks5-proxy-request-failed (e)
-                       (error 'http-connection-error
-                              :message (format nil "dexador: ~A" (%condition-text e))))
                      (dexador:http-request-failed (e)
+                       (when (%proxy-refusal-p e)
+                         (error 'http-connection-error
+                                :message (format nil "dexador: ~A" (%condition-text e))))
                        (values (dexador:response-body e)
                                (dexador:response-status e)
                                (dexador:response-headers e)
