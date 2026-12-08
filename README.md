@@ -1,6 +1,6 @@
 # http-backend-dexador
 
-MIT. Sync [`http-protocol`](https://github.com/egao1980/http-protocol) backend over [dexador](https://github.com/fukamachi/dexador). **OCI: 0.2.1.**
+MIT. Sync [`http-protocol`](https://github.com/egao1980/http-protocol) backend over [dexador](https://github.com/fukamachi/dexador). **OCI: 0.2.8.**
 
 | Concern | Behavior |
 |---------|----------|
@@ -11,6 +11,9 @@ MIT. Sync [`http-protocol`](https://github.com/egao1980/http-protocol) backend o
 | Redirects | Followed by the backend, one dexador request per hop (#33), with http-backend-async's rules. 307/308 resend the method and body. 301/302/303 become a GET (HEAD stays HEAD) without the body or its headers. A redirect to another origin drops `Authorization`, `Proxy-Authorization` and `Cookie` (the cookie jar adds the new origin's). `response-history` lists the redirects, oldest first. More than `:max-redirects` (default 5) signals `http-redirect-error`; `:max-redirects 0` returns the 3xx itself. Before 0.2.1 dexador followed them: the history was empty, the GET after a 303 sent the POST body again, and `Host` lost the port on another origin. |
 | Timeouts | See below. Every phase failure is an `http-timeout-error`. |
 | Proxy | `effective-proxy-config` (request `:proxy`, then the client's, then the system default) → `resolve-proxy` for the URL → dexador `:proxy` URL, or NIL for direct. Plain HTTP through an HTTP proxy goes out in absolute-form (`GET http://host/path`, RFC 9112 §3.2.2), which needs dexador ≥ 0.9.16.1 (the egao1980/dexador fork; 0.9.16 sent the origin-form and squid answered 400). With an older dexador such a request signals `unsupported-operation` instead. HTTPS goes through `CONNECT`. `no_proxy` is honoured. SOCKS5 / `socks5h` go out as `socks5://`. SOCKS4 and SOCKS5 with credentials signal `unsupported-operation`, because dexador has neither: use `http-backend-async`. An `https://` proxy URL (TLS to the proxy, e.g. `HTTPS_PROXY=https://…`) signals `http-protocol:proxy-tls-unsupported` (an `unsupported-operation`, operation `:https-proxy`) before any connection opens (http-protocol#53). dexador dials every proxy in plain TCP, which would send the request line and `Proxy-Authorization` in cleartext. A TLS stream handed to dexador would not help: after a failed request dexador dials a new connection on its own, in plain TCP. The restart `use-value` takes another proxy URL, or NIL to connect directly. `http-backend-async` speaks TLS to an `https://` proxy. Error messages leave the proxy credentials out. |
+| Retry | `effective-retry` (request `:retry`, then the client's), as on `http-backend-async` (#22): a status in the policy's list, or a connection / TLS / timeout failure on an allowed method, is tried again after `retry-delay-seconds` (Retry-After honoured). |
+| Errors | Socket, resolver and stream failures are `http-connection-error`, and so is a proxy that refuses `CONNECT` (status in the message, #30) or a SOCKS5 connect. A connection that ends before the response head is `http-incomplete-response`. A TLS failure (certificate verify failed, handshake) is `http-tls-error`, with the OpenSSL reason in the message (#31). Timeouts stay `http-timeout-error`. |
+| Content-Type | A raw `:content` with no Content-Type goes out without one, as requests and httpx send it (#35). Before 0.2.8 dexador added `text/plain`. Windows (WinHTTP) too, with dexador ≥ 0.9.16.3. |
 | 4xx/5xx | Returned as `http-response` (httpx style); `:raise-for-status t` to signal |
 
 ## Timeouts
@@ -100,12 +103,11 @@ does not wait for the next chunk (#43, #45). http-protocol's live reads (SSE, `s
 rely on it.
 
 dexador resends a request once on a new connection when a reused one fails,
-read timeouts included, and does not look at the method. POST, PATCH and
-the other non-idempotent methods (RFC 9110 §9.2.2) therefore never start on
-a pooled connection: they open a fresh one, which goes back into the pool
-afterwards. An idempotent request on a reused connection can still be sent
-twice, so a `:read` timeout there can take up to twice `:read` (`:total`
-still caps the call).
+and does not look at the method. POST, PATCH and the other non-idempotent
+methods (RFC 9110 §9.2.2) therefore never start on a pooled connection: they
+open a fresh one, which goes back into the pool afterwards. Since dexador
+0.9.16.3 a read timeout is not resent (#28): a `:read` timeout on a reused
+connection ends after `:read`, and the request went out once.
 
 ## Test
 
