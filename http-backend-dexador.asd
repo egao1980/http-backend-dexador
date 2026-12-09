@@ -1,7 +1,7 @@
 (defsystem "http-backend-dexador"
   :version "0.2.8"
   :description "dexador sync backend for http-protocol"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "http-protocol" "0.4.5")
                ;; egao1980/dexador fork: absolute-form to an HTTP proxy (0.9.16.1, #23),
