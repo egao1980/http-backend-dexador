@@ -1,13 +1,15 @@
 (defsystem "http-backend-dexador"
-  :version "0.2.8"
+  :version "0.2.9"
   :description "dexador sync backend for http-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "http-protocol" "0.4.5")
                ;; egao1980/dexador fork: absolute-form to an HTTP proxy (0.9.16.1, #23),
                ;; non-blocking LISTEN on body streams (0.9.16.2, #45), refused
-               ;; CONNECT, no resend on a read timeout, NIL Content-Type (0.9.16.3).
-               (:version "dexador" "0.9.16.3")
+               ;; CONNECT, no resend on a read timeout, NIL Content-Type (0.9.16.3), a failed
+               ;; request's stream abort-closed so a TLS shutdown error does not
+               ;; replace a read timeout (0.9.16.4).
+               (:version "dexador" "0.9.16.4")
                ;; its socket conditions map to http-connection-error (#22)
                "usocket"
                "bordeaux-threads" "trivial-gray-streams"
