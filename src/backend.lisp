@@ -155,19 +155,26 @@
       (progv +dexador-specials+ bound
         (apply function url args)))))
 
+(defun %removed-default-header-p (pair)
+  "True for a (name . NIL) PAIR of a header dexador adds itself."
+  (and (null (cdr pair))
+       (member (car pair) *dexador-default-header-names* :test #'string-equal)))
+
 (defun %call-dexador (url &rest args &key proxy headers &allow-other-keys)
   "One dexador request: *DEXADOR-REQUEST-FN* (tests), else DEXADOR:REQUEST.
    On Windows a proxy is refused (#23), and a call under a TOTAL goes
    through *TOTAL-WATCHDOG* in a thread of its own (%DETACHED-DEXADOR-CALL).
    On Windows dexador's WinHTTP backend writes a NIL header value as \"NIL\"
-   and takes its session agent from User-Agent: NIL entries are dropped, and
-   a removed User-Agent is an empty agent (#50)."
+   and takes its session agent from User-Agent: a removed User-Agent / Host /
+   Accept / Connection is dropped, and a removed User-Agent is an empty
+   agent (#50). A NIL Content-Type stays (dexador sends none for it)."
   (declare (ignorable proxy headers))
   #+(or windows win32)
-  (when (find nil headers :key #'cdr)
+  (when (some #'%removed-default-header-p headers)
     (let ((ua (assoc "user-agent" headers :test #'string-equal))
           (args (copy-list args)))
-      (setf (getf args :headers) (remove nil headers :key #'cdr))
+      (setf (getf args :headers)
+            (remove-if #'%removed-default-header-p headers))
       (return-from %call-dexador
         (if (and ua (null (cdr ua)))
             (let ((dexador.util:*default-user-agent* ""))
