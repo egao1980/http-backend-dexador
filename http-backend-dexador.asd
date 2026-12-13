@@ -31,7 +31,10 @@
   :in-order-to ((test-op (test-op "http-backend-dexador/tests"))))
 
 (defsystem "http-backend-dexador/tests"
-  :depends-on ("http-backend-dexador" "cl+ssl" "usocket" "bordeaux-threads" "babel" "rove")
+  :depends-on ("http-backend-dexador" "cl+ssl" "usocket" "bordeaux-threads" "babel" "rove"
+               ;; gzip for the Content-Encoding tests: http-protocol does not load a
+               ;; coding backend from inside the test-op (http-protocol#66)
+               "http-encoding-chipz")
   :pathname "tests"
   :serial t
   :components ((:file "package")
