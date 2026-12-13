@@ -37,12 +37,15 @@
 
 (defun %merge-headers (client-headers request-headers)
   "MERGE-HEADERS (request replaces client by name, NIL removes). A removed
-   name dexador would fill in stays as (name . NIL): dexador then sends none."
-  (remove-if (lambda (pair)
-               (and (null (cdr pair))
-                    (not (member (car pair) *dexador-default-header-names*
-                                 :test #'string=))))
-             (merge-headers client-headers request-headers :keep-removed t)))
+   name dexador would fill in stays as (name . NIL): dexador then sends none.
+   On Windows dexador's WinHTTP backend writes NIL as \"NIL\" and takes the
+   session agent from User-Agent, so the value is \"\" there: an empty agent,
+   and an empty header WinHTTP removes (WINHTTP_ADDREQ_FLAG_REPLACE)."
+  (loop for pair in (merge-headers client-headers request-headers :keep-removed t)
+        when (cdr pair)
+          collect pair
+        else when (member (car pair) *dexador-default-header-names* :test #'string=)
+               collect (cons (car pair) #+(or windows win32) "" #-(or windows win32) nil)))
 
 (defun %accept-encoding-header (spec)
   (cond ((null spec) nil)
