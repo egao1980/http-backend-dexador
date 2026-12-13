@@ -1,9 +1,9 @@
 (defsystem "http-backend-dexador"
-  :version "0.2.9"
+  :version "0.2.10"
   :description "dexador sync backend for http-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "http-protocol" "0.4.5")
+  :depends-on ((:version "http-protocol" "0.7.0")
                ;; egao1980/dexador fork: absolute-form to an HTTP proxy (0.9.16.1, #23),
                ;; non-blocking LISTEN on body streams (0.9.16.2, #45), refused
                ;; CONNECT, no resend on a read timeout, NIL Content-Type (0.9.16.3), a failed
@@ -52,7 +52,8 @@
                (:file "request-body-test")
                (:file "redirect-history-test")
                (:file "listen-test")
-               (:file "transport-errors-test"))
+               (:file "transport-errors-test")
+               (:file "user-agent-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

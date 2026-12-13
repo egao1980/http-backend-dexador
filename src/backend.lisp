@@ -32,18 +32,17 @@
   "When non-NIL, called instead of DEX:REQUEST (for tests).
    Same values contract: (values body status headers uri).")
 
-(defun %header-alist (headers)
-  "Normalize headers to dexador alist of (string . string)."
-  (loop for pair in headers
-        for name = (string-downcase
-                    (string (if (consp pair) (car pair) pair)))
-        for value = (if (consp pair) (cdr pair) nil)
-        when value
-          collect (cons name (if (stringp value) value (princ-to-string value)))))
+(defparameter *dexador-default-header-names* '("user-agent" "host" "accept" "connection")
+  "Headers dexador writes itself when the name is missing from its alist.")
 
 (defun %merge-headers (client-headers request-headers)
-  (append (%header-alist client-headers)
-          (%header-alist request-headers)))
+  "MERGE-HEADERS (request replaces client by name, NIL removes). A removed
+   name dexador would fill in stays as (name . NIL): dexador then sends none."
+  (remove-if (lambda (pair)
+               (and (null (cdr pair))
+                    (not (member (car pair) *dexador-default-header-names*
+                                 :test #'string=))))
+             (merge-headers client-headers request-headers :keep-removed t)))
 
 (defun %accept-encoding-header (spec)
   (cond ((null spec) nil)
