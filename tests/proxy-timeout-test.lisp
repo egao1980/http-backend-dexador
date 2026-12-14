@@ -165,11 +165,11 @@
     (multiple-value-bind (res secs) (%stalled-send :tls nil)
       (ok (typep res 'http-timeout-error)
           (format nil "got ~A after ~,1F s" (type-of res) secs))
-      (ok (< secs 4) (format nil "returned after ~,1F s" secs)))))
+      (ok (< secs 2) (format nil "returned after ~,1F s" secs)))))
 
 (deftest read-timeout-https
   (testing "HTTPS: the same 1 s read deadline fires on a server silent for 6 s"
     (multiple-value-bind (res secs) (%stalled-send :tls t)
       (ok (typep res 'http-timeout-error)
           (format nil "got ~A after ~,1F s" (type-of res) secs))
-      (ok (< secs 4) (format nil "returned after ~,1F s" secs)))))
+      (ok (< secs 2) (format nil "returned after ~,1F s" secs)))))

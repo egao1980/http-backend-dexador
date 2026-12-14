@@ -1,5 +1,5 @@
 (defsystem "http-backend-dexador"
-  :version "0.2.10"
+  :version "0.2.11"
   :description "dexador sync backend for http-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -9,7 +9,7 @@
                ;; CONNECT, no resend on a read timeout, NIL Content-Type (0.9.16.3), a failed
                ;; request's stream abort-closed so a TLS shutdown error does not
                ;; replace a read timeout (0.9.16.4).
-               (:version "dexador" "0.9.16.4")
+               (:version "dexador" "0.9.16.5")
                ;; its socket conditions map to http-connection-error (#22)
                "usocket"
                "bordeaux-threads" "trivial-gray-streams"

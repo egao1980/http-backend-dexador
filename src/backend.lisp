@@ -289,11 +289,12 @@
 (defun %dexador-read-seconds (seconds)
   "dexador's :read-timeout for SECONDS. On SBCL off Windows, usocket makes it
    the socket fd-stream's timeout, a float, so it stays exact (:read 1.5 waits
-   1.5 s, not 2). On Windows dexador hands it to WinHTTP, and other Lisps
-   differ: whole seconds there (%DEXADOR-SECONDS)."
-  #+(and sbcl (not (or windows win32)))
+   1.5 s, not 2). On Windows dexador 0.9.16.5 keeps it as a deadline on each
+   WinHTTP read, a float too (#41). Other Lisps differ: whole seconds there
+   (%DEXADOR-SECONDS)."
+  #+(or sbcl windows win32)
   (and seconds (float (if (plusp seconds) seconds 1) 1.0))
-  #-(and sbcl (not (or windows win32)))
+  #-(or sbcl windows win32)
   (%dexador-seconds seconds))
 
 (defun %dexador-timeouts (request client)
@@ -301,9 +302,10 @@
 
    CONNECT / READ: seconds for dexador's :connect-timeout / :read-timeout
    (each falls back to TOTAL, then 10 s, and neither exceeds TOTAL). On
-   Windows they are WinHTTP's own timeouts, which also end a call SEND gave
-   up on at TOTAL (%CALL-WITH-WATCHDOG). CONNECT is in whole seconds; READ
-   is exact on SBCL off Windows (see %DEXADOR-READ-SECONDS). Previously only
+   Windows dexador 0.9.16.5 keeps READ as a deadline on each WinHTTP read
+   (#41), and both also end a call SEND gave up on at TOTAL
+   (%CALL-WITH-WATCHDOG). CONNECT is in whole seconds; READ is exact on SBCL
+   and on Windows (see %DEXADOR-READ-SECONDS). Previously only
    NUMBER timeouts were forwarded, so plist/HTTP-TIMEOUT/NIL meant no
    deadline and SEND could hang (keep-alive reuse, fat PDFs).
    TOTAL: seconds the backend caps the whole attempt at (#24), or NIL.
