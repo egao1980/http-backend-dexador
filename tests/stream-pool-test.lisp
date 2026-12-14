@@ -138,8 +138,6 @@
             (format nil "the GET after it opens a new connection: ~S" log))))))
 
 (deftest read-timeout-keeps-fractions
-  #+(or windows win32) (skip "Windows: WinHTTP takes whole seconds")
-  #-(or windows win32)
   (testing ":read 1.5 on a server silent for 4 s ends after 1.5 s, not 2"
     (multiple-value-bind (res secs) (%stalled-send :read 1.5 :stall 4)
       (ok (typep res 'http-timeout-error) (format nil "got ~A" (type-of res)))

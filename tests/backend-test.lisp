@@ -295,11 +295,12 @@
                              :timeout '(:connect 0.5 :read 2.25)))
     (ok (eql 1 seen-connect))
     (progn
-      ;; SBCL off Windows: usocket makes the read timeout the fd-stream's,
-      ;; a float, so it stays exact; WinHTTP and other Lisps get whole seconds.
-      #+(and sbcl (not (or windows win32)))
+      ;; SBCL (usocket's fd-stream timeout) and Windows (dexador 0.9.16.5's
+      ;; per-read WinHTTP deadline) keep a float, so it stays exact; other
+      ;; Lisps get whole seconds.
+      #+(or sbcl windows win32)
       (ok (= 2.25 seen-read) (format nil "read timeout ~S" seen-read))
-      #-(and sbcl (not (or windows win32)))
+      #-(or sbcl windows win32)
       (ok (eql 3 seen-read)))))
 
 (define-condition %usocket-timeout-error (error) ()
