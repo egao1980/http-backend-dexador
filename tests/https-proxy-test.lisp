@@ -203,9 +203,11 @@
               do (setf (uiop:getenv name) value)))))
 
 (deftest https-proxy-from-the-environment-is-refused
-  "HTTPS_PROXY=https://user:secret@… as a trust-env session reads it: both
-   schemes go to that proxy, and both are refused."
-  (dolist (url '("http://origin.test/path" "https://origin.test/path"))
+  "HTTPS_PROXY=https://user:secret@… as a trust-env session reads it: an
+   https:// request goes to that proxy and is refused. Since http-protocol
+   0.7.4 (#94) https_proxy serves https:// only: an http:// request goes
+   direct."
+  (dolist (url '("https://origin.test/path"))
     (testing url
       (multiple-value-bind (port thread record) (%start-tls-listener)
         (let ((res (%call-with-proxy-env
