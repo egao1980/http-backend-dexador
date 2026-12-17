@@ -77,7 +77,13 @@
      (+short-chunked+ t))
   (testing "the origin closes before the end of the body: HTTP-INCOMPLETE-RESPONSE"
     (let ((outcome (%body-outcome text want-stream)))
-      (ok (typep outcome 'http-incomplete-response) (%describe-outcome outcome)))))
+      ;; WinHTTP calls a chunked body cut short an invalid server response
+      ;; (ERROR 12152): a connection error, not an incomplete response.
+      (ok (typep outcome #+(or windows win32) (if (search "chunked" text)
+                                                  'http-connection-error
+                                                  'http-incomplete-response)
+                 #-(or windows win32) 'http-incomplete-response)
+          (format nil "~A: ~A" (type-of outcome) outcome)))))
 
 (deftest-parametrize whole-body-is-read-in-full
     ((text want-stream)
@@ -93,3 +99,30 @@
   (testing "a body that arrives whole: all of it"
     (let ((outcome (%body-outcome text want-stream)))
       (ok (equalp (%bytes "0123456789") outcome) (format nil "~S" outcome)))))
+
+(defun %mock-body-outcome (body headers &key (method :get) (status 200))
+  "SEND through a mock dexador that returns BODY, STATUS and HEADERS (a
+   plist of names and values). → the response or the condition."
+  (let* ((backend (make-dexador-backend))
+         (*dexador-request-fn*
+           (lambda (url &rest args)
+             (declare (ignore args))
+             (values body status (apply #'%ht headers) url))))
+    (handler-case
+        (send backend (make-http-client backend)
+              (make-http-request :method method :url "http://127.0.0.1:9/x"))
+      (error (e) e))))
+
+(deftest-parametrize short-body-from-dexador-is-checked
+    ((body headers method status want-incomplete)
+     :ids ("10 of 100" "10 of 10" "HEAD" "304" "gzip coded")
+     ((%bytes "0123456789") '("content-length" "100") :get 200 t)
+     ((%bytes "0123456789") '("content-length" "10") :get 200 nil)
+     ((%bytes "") '("content-length" "100") :head 200 nil)
+     ((%bytes "") '("content-length" "100") :get 304 nil)
+     ((%bytes "0123456789") '("content-length" "100" "content-encoding" "gzip") :get 200 nil))
+  (testing "the body dexador returns is checked against Content-Length (WinHTTP returns it short)"
+    (let ((outcome (%mock-body-outcome body headers :method method :status status)))
+      (if want-incomplete
+          (ok (typep outcome 'http-incomplete-response) (%describe-outcome outcome))
+          (ok (typep outcome 'http-response) (%describe-outcome outcome))))))

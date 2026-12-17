@@ -495,6 +495,10 @@
                  :documentation "The connection's read timeout, in seconds.")
    (lisp-bio :initarg :lisp-bio :initform nil :reader body-stream-lisp-bio-p
              :documentation "True when the connection reads TLS through cl+ssl's Lisp BIO.")
+   (expected :initarg :expected :initform nil :reader body-stream-expected
+             :documentation "The octets Content-Length promises, or NIL (no length, or a coded body).")
+   (seen :initform 0 :accessor body-stream-seen
+         :documentation "Octets read so far.")
    (eof :initform nil :accessor body-stream-eof-p))
   (:documentation "A streamed response body over dexador's. Each read and the
    close run with the backend pool as dexador's connection pool: dexador puts
@@ -506,7 +510,8 @@
    timeout signals HTTP-TIMEOUT-ERROR, as SEND does. TOTAL bounds SEND (the
    status line and headers), not the reads after it, which the read timeout
    bounds while the body keeps arriving (urllib3 and httpx stream the same
-   way; so does http-backend-async)."))
+   way; so does http-backend-async). An end of file before EXPECTED octets
+   signals HTTP-INCOMPLETE-RESPONSE (#58)."))
 
 (defun %elapsed-seconds (start)
   (/ (- (get-internal-real-time) start)
@@ -545,11 +550,23 @@
 (defmethod stream-element-type ((stream dexador-body-stream))
   '(unsigned-byte 8))
 
+(defun %check-body-end (stream)
+  "At the end of STREAM's source: signal HTTP-INCOMPLETE-RESPONSE when fewer
+   octets came than Content-Length promised."
+  (let ((expected (body-stream-expected stream))
+        (seen (body-stream-seen stream)))
+    (when (and expected (< seen expected))
+      (error 'http-incomplete-response
+             :message (format nil "dexador: the body ended after ~D of ~D octets"
+                              seen expected)))))
+
 (defmethod trivial-gray-streams:stream-read-byte ((stream dexador-body-stream))
   (let ((byte (%call-body-io stream
                              (lambda () (read-byte (body-stream-source stream) nil :eof)))))
-    (when (eq byte :eof)
-      (setf (body-stream-eof-p stream) t))
+    (cond ((eq byte :eof)
+           (setf (body-stream-eof-p stream) t)
+           (%check-body-end stream))
+          (t (incf (body-stream-seen stream))))
     byte))
 
 (defmethod trivial-gray-streams:stream-read-sequence
@@ -559,8 +576,10 @@
                              (lambda ()
                                (read-sequence sequence (body-stream-source stream)
                                               :start start :end end)))))
+    (incf (body-stream-seen stream) (- pos start))
     (when (< pos end)
-      (setf (body-stream-eof-p stream) t))
+      (setf (body-stream-eof-p stream) t)
+      (%check-body-end stream))
     pos))
 
 ;;; LISTEN on dexador's body streams (#43, #45). dexador 0.9.16.2
@@ -602,13 +621,46 @@
               (dexador:clear-connection-pool))))))
   (call-next-method))
 
-(defun %wrap-streamed-body (body pool read-seconds lisp-bio)
-  "BODY as a DEXADOR-BODY-STREAM when it is a stream (:want-stream t), else BODY."
-  (if (streamp body)
+(defun %wrap-streamed-body (body pool read-seconds lisp-bio &optional expected)
+  "BODY as a DEXADOR-BODY-STREAM when it is a stream (:want-stream t), else
+   BODY. EXPECTED: the octets Content-Length promises (see %EXPECTED-BODY-OCTETS)."
+  (if (and (streamp body) (not (typep body 'dexador-body-stream)))
       (make-instance 'dexador-body-stream
                      :source body :pool pool
-                     :read-seconds read-seconds :lisp-bio lisp-bio)
+                     :read-seconds read-seconds :lisp-bio lisp-bio
+                     :expected expected)
       body))
+
+(defun %expected-body-octets (method status headers)
+  "The octets of body Content-Length promises for a STATUS answer to METHOD
+   with response HEADERS, or NIL when there is no body, no plain length, or
+   a Content-Encoding (the body may be decoded by then)."
+  (let ((length (gethash "content-length" headers))
+        (coding (gethash "content-encoding" headers)))
+    (unless (or (string-equal (string method) "HEAD")
+                (< status 200) (= status 204) (= status 304)
+                (gethash "transfer-encoding" headers)
+                (and coding (string-not-equal (string-trim " " coding) "identity")))
+      (let ((n (typecase length
+                 (integer length)
+                 (string (parse-integer length :junk-allowed t)))))
+        (and n (>= n 0) n)))))
+
+(defun %checked-body (body method status headers pool read-seconds lisp-bio)
+  "BODY as dexador returned it, checked against Content-Length (#58): an
+   octet vector shorter than the length signals HTTP-INCOMPLETE-RESPONSE (on
+   Windows WinHTTP returns a body cut short as it came); a stream becomes a
+   DEXADOR-BODY-STREAM that signals it at the early end."
+  (let ((expected (%expected-body-octets method status headers)))
+    (typecase body
+      (stream (%wrap-streamed-body body pool read-seconds lisp-bio expected))
+      ((vector (unsigned-byte 8))
+       (when (and expected (< (length body) expected))
+         (error 'http-incomplete-response
+                :message (format nil "dexador: the body ended after ~D of ~D octets"
+                                 (length body) expected)))
+       body)
+      (t body))))
 
 (defun %call-with-timeouts (thunk &key total read lisp-bio)
   "Run THUNK (one attempt: a request and the redirects it follows) under the
@@ -1047,40 +1099,43 @@
                    (%check-request-head method url headers)
                    ;; One request, redirects not followed. → (values body
                    ;; status headers uri failed-p); FAILED-P for a 4xx/5xx.
-                   (handler-case
-                       (multiple-value-bind (body status resp-headers uri)
-                           (%call-with-connection-pool
-                            pool url (and (%idempotent-method-p method) t)
-                            (lambda ()
-                              (%call-dexador
-                               url
-                               :method method
-                               :headers headers
-                               :content content
-                               :cookie-jar cookie-jar
-                               :connect-timeout connect-timeout
-                               :read-timeout read-timeout
-                               :max-redirects 0
-                               :proxy proxy
-                               :insecure (not verify)
-                               ;; A streamed body reaches the caller as a binary
-                               ;; stream (http-protocol buffers octets): without
-                               ;; this a text/* body was a character stream.
-                               :force-binary (or (http-request-force-binary request)
-                                                 (and want-stream t))
-                               :want-stream want-stream
-                               :keep-alive t
-                               :use-connection-pool t)))
-                         (values body status resp-headers uri nil))
-                     (dexador:http-request-failed (e)
-                       (when (%proxy-refusal-p e)
-                         (error 'http-connection-error
-                                :message (format nil "dexador: ~A" (%condition-text e))))
-                       (values (dexador:response-body e)
-                               (dexador:response-status e)
-                               (dexador:response-headers e)
-                               (dexador:request-uri e)
-                               t))))
+                   (multiple-value-bind (body status resp-headers uri failed)
+                       (handler-case
+                           (multiple-value-bind (body status resp-headers uri)
+                               (%call-with-connection-pool
+                                pool url (and (%idempotent-method-p method) t)
+                                (lambda ()
+                                  (%call-dexador
+                                   url
+                                   :method method
+                                   :headers headers
+                                   :content content
+                                   :cookie-jar cookie-jar
+                                   :connect-timeout connect-timeout
+                                   :read-timeout read-timeout
+                                   :max-redirects 0
+                                   :proxy proxy
+                                   :insecure (not verify)
+                                   ;; A streamed body reaches the caller as a binary
+                                   ;; stream (http-protocol buffers octets): without
+                                   ;; this a text/* body was a character stream.
+                                   :force-binary (or (http-request-force-binary request)
+                                                     (and want-stream t))
+                                   :want-stream want-stream
+                                   :keep-alive t
+                                   :use-connection-pool t)))
+                             (values body status resp-headers uri nil))
+                         (dexador:http-request-failed (e)
+                           (when (%proxy-refusal-p e)
+                             (error 'http-connection-error
+                                    :message (format nil "dexador: ~A" (%condition-text e))))
+                           (values (dexador:response-body e)
+                                   (dexador:response-status e)
+                                   (dexador:response-headers e)
+                                   (dexador:request-uri e)
+                                   t)))
+                       (values (%checked-body body method status resp-headers pool read-timeout lisp-bio)
+                               status resp-headers uri failed)))
                  (finish (body status resp-headers uri history settle)
                    ;; SETTLE (a redirect in the history): read a streamed
                    ;; body to the end, which releases its connection.
