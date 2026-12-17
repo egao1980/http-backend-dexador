@@ -197,14 +197,44 @@
     (t
      (apply #'dexador:request url args))))
 
+;;; Internals (#57). On Windows dexador runs over winhttp, whose WIN-ERROR
+;;; condition is not exported. That is the only third-party internal this
+;;; backend uses; it is listed here and checked at load on Windows. TLS
+;;; conditions come from cl-stack-ssl, dexador's from DEXADOR.ERROR.
+
+(defparameter +internals+
+  '(("WINHTTP" "WIN-ERROR" :class)
+    ("WINHTTP" "WIN-ERROR-CODE" :function))
+  "(package name kind) of each third-party internal this backend uses (winhttp
+   0.1.0, Windows only).")
+
+(defun %internal (package name)
+  "The +INTERNALS+ symbol NAME of PACKAGE, or NIL when PACKAGE is not loaded."
+  (let ((pkg (find-package package)))
+    (and pkg (find-symbol name pkg))))
+
+(defun %missing-internals ()
+  "The +INTERNALS+ entries the loaded libraries lack."
+  (remove-if (lambda (entry)
+               (destructuring-bind (package name kind) entry
+                 (let ((symbol (%internal package name)))
+                   (and symbol
+                        (ecase kind
+                          (:function (fboundp symbol))
+                          (:class (find-class symbol nil)))))))
+             +internals+))
+
+#+(or windows win32)
+(let ((missing (%missing-internals)))
+  (when missing
+    (cerror "Load the backend anyway."
+            "http-backend-dexador: this winhttp lacks ~{~{~A::~A~*~}~^, ~} (tested with winhttp 0.1.0); WinHTTP errors would not map to http-protocol conditions"
+            missing)))
+
 (defun %winhttp-timeout-p (condition)
   "True for the winhttp WIN-ERROR with ERROR_WINHTTP_TIMEOUT (12002): on
    Windows dexador runs over WinHTTP, whose receive timeout ends in that."
-  (let* ((pkg (find-package :winhttp))
-         (type (and pkg (find-symbol "WIN-ERROR" pkg)))
-         (code (and pkg (find-symbol "WIN-ERROR-CODE" pkg))))
-    (and type code (find-class type nil) (typep condition type) (fboundp code)
-         (eql 12002 (funcall code condition)))))
+  (eql 12002 (%winhttp-error-code condition)))
 
 (defun %timeout-error-p (condition)
   "Dexador/usocket/OS/WinHTTP timeout types are not a single CLOS class."
@@ -221,9 +251,8 @@
 
 (defun %winhttp-error-code (condition)
   "The code of a winhttp WIN-ERROR, or NIL for any other condition."
-  (let* ((pkg (find-package :winhttp))
-         (type (and pkg (find-symbol "WIN-ERROR" pkg)))
-         (code (and pkg (find-symbol "WIN-ERROR-CODE" pkg))))
+  (let ((type (%internal "WINHTTP" "WIN-ERROR"))
+        (code (%internal "WINHTTP" "WIN-ERROR-CODE")))
     (and type code (find-class type nil) (typep condition type) (fboundp code)
          (funcall code condition))))
 
@@ -236,13 +265,9 @@
 (defun %proxy-refusal-p (condition)
   "True when CONDITION, a dexador HTTP-REQUEST-FAILED, is the proxy's answer
    rather than the origin's: a refused CONNECT (HTTP-PROXY-CONNECT-FAILED,
-   dexador 0.9.16.3, #30) or a failed SOCKS5 connect. Looked up by name, so
-   an older dexador still loads."
-  (flet ((is (name)
-           (let ((type (find-symbol name :dexador.error)))
-             (and type (find-class type nil) (typep condition type)))))
-    (or (is "HTTP-PROXY-CONNECT-FAILED")
-        (is "SOCKS5-PROXY-REQUEST-FAILED"))))
+   dexador 0.9.16.3, #30) or a failed SOCKS5 connect."
+  (typep condition '(or dexador.error:http-proxy-connect-failed
+                     dexador.error:socks5-proxy-request-failed)))
 
 (defun %transport-condition (condition)
   "The http-protocol condition for CONDITION, a failure dexador, usocket,
@@ -262,15 +287,16 @@
           #-(or windows win32)
           ((%lisp-bio-failure-p condition) (make 'http-connection-error))
           #-(or windows win32)
-          ((typep condition 'cl+ssl::ssl-error) (make 'http-tls-error))
+          ((typep condition 'cl-stack-ssl:cl+ssl-error) (make 'http-tls-error))
           ((let ((code (%winhttp-error-code condition)))
              (and code (member code +winhttp-tls-codes+)))
            (make 'http-tls-error))
           ((%winhttp-error-code condition) (make 'http-connection-error))
-          ((typep condition (quote end-of-file))
-           ;; dexador 0.9.16.3: the connection ended before the response head.
-           (make-condition (quote http-incomplete-response)
-                           :message (format nil "dexador: connection closed before the response: ~A"
+          ((typep condition 'end-of-file)
+           ;; dexador 0.9.16.3: the connection ended before the response head;
+           ;; 0.9.16.6: before the end of the body (#58).
+           (make-condition 'http-incomplete-response
+                           :message (format nil "dexador: connection closed before the end of the response: ~A"
                                             (%condition-text condition))))
           ((or (typep condition 'usocket:socket-error)
                (typep condition 'usocket:ns-error)
@@ -333,7 +359,7 @@
   #+(or windows win32) (declare (ignore condition))
   #+(or windows win32) nil
   #-(or windows win32)
-  (and (typep condition 'cl+ssl::ssl-error)
+  (and (typep condition 'cl-stack-ssl:cl+ssl-error)
        (search "bio.lisp" (ignore-errors (princ-to-string condition)))
        t))
 
@@ -491,23 +517,29 @@
    dexador's connection pool, mapping a timeout to HTTP-TIMEOUT-ERROR: an
    OS or usocket timeout (plain HTTP), and a Lisp-BIO failure after the read
    timeout (HTTPS; the BIO reports the fd-stream timeout as a generic
-   ssl-error, see %CALL-WITH-TIMEOUTS)."
+   ssl-error, see %CALL-WITH-TIMEOUTS). Other transport failures map as in
+   SEND (%TRANSPORT-CONDITION): a body that ends early is
+   HTTP-INCOMPLETE-RESPONSE (#58)."
   (let ((dexador:*connection-pool* pool)
         (start (get-internal-real-time))
         (read (body-stream-read-seconds stream)))
     (handler-bind
         ((error
-          (lambda (c)
-            (cond ((typep c 'http-timeout-error) nil)
-                  ((%timeout-error-p c)
-                   (error 'http-timeout-error
-                          :message (format nil "dexador: read timeout on the response body (~A)" c)))
-                  ((and read
-                        (body-stream-lisp-bio-p stream)
-                        (%lisp-bio-failure-p c)
-                        (>= (%elapsed-seconds start) (* 0.95 read)))
-                   (error 'http-timeout-error
-                          :message (format nil "dexador: read timeout after ~,1F s on the response body" read)))))))
+           (lambda (c)
+             (cond ((typep c 'http-error) nil)
+                   ((%timeout-error-p c)
+                    (error 'http-timeout-error
+                           :message (format nil "dexador: read timeout on the response body (~A)" c)))
+                   ((and read
+                         (body-stream-lisp-bio-p stream)
+                         (%lisp-bio-failure-p c)
+                         (>= (%elapsed-seconds start) (* 0.95 read)))
+                    (error 'http-timeout-error
+                           :message (format nil "dexador: read timeout after ~,1F s on the response body" read)))
+                   (t
+                    (let ((mapped (%transport-condition c)))
+                      (when mapped
+                        (error mapped))))))))
       (funcall thunk))))
 
 (defmethod stream-element-type ((stream dexador-body-stream))
@@ -796,6 +828,43 @@
           (t
            (values content headers)))))
 
+;;; Request-head checks (#56). dexador writes the method, target and
+;;; headers as given, so CR / LF in a value would split the request.
+;;; http-protocol#95 is to export these checks; until then the backend
+;;; checks itself.
+
+(defun %token-char-p (char)
+  "RFC 9110 §5.6.2 tchar."
+  (or (char<= #\a char #\z)
+      (char<= #\A char #\Z)
+      (char<= #\0 char #\9)
+      (find char "!#$%&'*+-.^_`|~")))
+
+(defun %token-p (string)
+  (and (plusp (length string)) (every #'%token-char-p string)))
+
+(defun %check-request-head (method url headers)
+  "Signal HTTP-PROTOCOL-ERROR, before anything is sent, unless METHOD and
+   each header name are RFC 9110 tokens, no header value holds CR, LF or NUL,
+   and URL (the request target) has no space or control character. The
+   report names the header, never its value (it may be a secret)."
+  (flet ((refuse (control &rest args)
+           (error 'http-protocol-error
+                  :message (format nil "http-backend-dexador: ~?, refused before sending"
+                                   control args))))
+    (unless (%token-p (string method))
+      (refuse "the method is not an RFC 9110 token"))
+    (when (find-if (lambda (c) (or (char<= c #\Space) (char= c (code-char 127)))) url)
+      (refuse "the request target has a space or a control character"))
+    (loop for (name . value) in headers
+          for name* = (string name)
+          unless (%token-p name*)
+            do (refuse "a header name is not an RFC 9110 token (~D characters)" (length name*))
+          when (and value
+                    (find-if (lambda (c) (member c '(#\Return #\Linefeed #\Nul)))
+                             (princ-to-string (reveal value))))
+            do (refuse "the value of header ~A has CR, LF or NUL" name*))))
+
 (defun %redirect-status-p (status)
   (and (member status '(301 302 303 307 308)) t))
 
@@ -975,6 +1044,7 @@
                (pool (%connection-pool
                       (%pool-key url read-timeout lisp-bio proxy verify))))
           (flet ((call (url method headers content)
+                   (%check-request-head method url headers)
                    ;; One request, redirects not followed. → (values body
                    ;; status headers uri failed-p); FAILED-P for a 4xx/5xx.
                    (handler-case

@@ -1,5 +1,5 @@
 (defsystem "http-backend-dexador"
-  :version "0.2.11"
+  :version "0.2.12"
   :description "dexador sync backend for http-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -9,13 +9,16 @@
                ;; CONNECT, no resend on a read timeout, NIL Content-Type (0.9.16.3), a failed
                ;; request's stream abort-closed so a TLS shutdown error does not
                ;; replace a read timeout (0.9.16.4).
-               (:version "dexador" "0.9.16.5")
+               ;; A body cut short signals END-OF-FILE, not padded or cut (0.9.16.6, #58).
+               (:version "dexador" "0.9.16.6")
                ;; its socket conditions map to http-connection-error (#22)
                "usocket"
                "bordeaux-threads" "trivial-gray-streams"
                ;; off Windows dexador talks TLS through cl+ssl; the backend binds
                ;; its *default-unwrap-stream-p* (on Windows dexador uses WinHTTP)
                (:feature (:not (:or :windows :win32)) "cl+ssl")
+               ;; cl-stack-ssl:cl+ssl-error, the exported type of cl+ssl's conditions (#57)
+               (:feature (:not (:or :windows :win32)) (:version "cl-stack-ssl" "3.5.9.16"))
                ;; dexador's cookie jars: a call SEND may give up on gets a copy (#29)
                "cl-cookie"
                "babel" "quri")
@@ -53,7 +56,9 @@
                (:file "redirect-history-test")
                (:file "listen-test")
                (:file "transport-errors-test")
-               (:file "user-agent-test"))
+               (:file "user-agent-test")
+               (:file "request-head-test")
+               (:file "short-body-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))
