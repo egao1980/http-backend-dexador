@@ -61,10 +61,20 @@
       (setf h (acons (car pair) (cdr pair)
                      (remove (car pair) h :key #'car :test #'string-equal))))))
 
-(defun apply-response-content-encoding (body headers &key (decompress t))
+(defun apply-response-content-encoding (body headers &key (decompress t) max-octets max-codings)
   "Decode BODY according to Content-Encoding in HEADERS.
    Stream bodies use WRAP-RESPONSE-BODY-STREAM (Gray CE chain).
-   Vector bodies: skip gzip/deflate (dexador already decoded those)."
+   Vector bodies: skip gzip/deflate (dexador already decoded those, under
+   its own *MAX-RESPONSE-BODY-OCTETS*); the rest decoded to at most
+   MAX-OCTETS octets. More than MAX-CODINGS codings, either way:
+   HTTP-RESPONSE-TOO-LARGE. NIL: no limit (#59)."
+  (let ((codings (and decompress
+                      (parse-content-encoding (gethash "content-encoding" headers)))))
+    (when (and max-codings (> (length codings) max-codings))
+      (error 'http-response-too-large
+             :limit-name :max-content-codings :limit max-codings
+             :detail (format nil "~D codings stacked on the body" (length codings))
+             :message (format nil "~D codings stacked on the body" (length codings)))))
   (cond
     ((streamp body)
      (wrap-response-body-stream body headers :decompress decompress))
@@ -78,7 +88,7 @@
           (let* ((remaining (remove-if (lambda (c) (member c '(:gzip :deflate)))
                                        codings))
                  (decoded (if remaining
-                              (decode-content-codings remaining body)
+                              (decode-content-codings remaining body :max-octets max-octets)
                               body))
                  (ht (let ((n (make-hash-table :test #'equal)))
                        (maphash (lambda (k v) (setf (gethash k n) v)) headers)
@@ -99,7 +109,9 @@
     dexador:*default-connect-timeout* dexador:*default-read-timeout*
     dexador:*default-proxy* dexador:*verbose* dexador:*not-verify-ssl*
     ;; the WinHTTP session agent when no User-Agent is given (#50)
-    dexador.util:*default-user-agent*)
+    dexador.util:*default-user-agent*
+    ;; the client's response size limits (#59)
+    dexador:*max-response-header-octets* dexador:*max-response-body-octets*)
   "dexador's specials. A dexador call made in another thread gets them bound
    as they are in the thread that made it: a new thread sees global values
    only.")
@@ -283,6 +295,15 @@
                                             (type-of condition)
                                             (%condition-text condition)))))
     (cond ((typep condition 'http-error) nil)
+          ((typep condition 'dexador:response-too-large)
+           ;; dexador 0.9.16.7: over a limit SEND bound from the client (#59).
+           (make-condition 'http-response-too-large
+                           :limit-name (ecase (dexador:response-too-large-limit-name condition)
+                                         (:header :max-response-header-octets)
+                                         (:body :max-response-body-octets))
+                           :limit (dexador:response-too-large-limit condition)
+                           :detail (%condition-text condition)
+                           :message (format nil "dexador: ~A" (%condition-text condition))))
           ((%timeout-error-p condition) nil)
           #-(or windows win32)
           ((%lisp-bio-failure-p condition) (make 'http-connection-error))
@@ -1060,7 +1081,10 @@
          (proxy (%dexador-proxy request client url))
          (verify (http-client-verify client))
          (want-stream (http-request-want-stream request))
-         (cookie-jar (resolve-cookie-jar client request :url url)))
+         (cookie-jar (resolve-cookie-jar client request :url url))
+         (header-limit (client-response-limit client :max-response-header-octets))
+         (body-limit (client-response-limit client :max-response-body-octets))
+         (codings-limit (client-response-limit client :max-content-codings)))
     (setf headers (inject-auth-range-headers
                    headers
                    :auth (effective-auth client request)
@@ -1105,25 +1129,29 @@
                                (%call-with-connection-pool
                                 pool url (and (%idempotent-method-p method) t)
                                 (lambda ()
-                                  (%call-dexador
-                                   url
-                                   :method method
-                                   :headers headers
-                                   :content content
-                                   :cookie-jar cookie-jar
-                                   :connect-timeout connect-timeout
-                                   :read-timeout read-timeout
-                                   :max-redirects 0
-                                   :proxy proxy
-                                   :insecure (not verify)
-                                   ;; A streamed body reaches the caller as a binary
-                                   ;; stream (http-protocol buffers octets): without
-                                   ;; this a text/* body was a character stream.
-                                   :force-binary (or (http-request-force-binary request)
-                                                     (and want-stream t))
-                                   :want-stream want-stream
-                                   :keep-alive t
-                                   :use-connection-pool t)))
+                                  (let ((dexador:*max-response-header-octets* header-limit)
+                                        ;; dexador applies it to a body it reads whole: declared length,
+                                        ;; chunked wire octets, gzip/deflate decoded (#59).
+                                        (dexador:*max-response-body-octets* body-limit))
+                                    (%call-dexador
+                                     url
+                                     :method method
+                                     :headers headers
+                                     :content content
+                                     :cookie-jar cookie-jar
+                                     :connect-timeout connect-timeout
+                                     :read-timeout read-timeout
+                                     :max-redirects 0
+                                     :proxy proxy
+                                     :insecure (not verify)
+                                     ;; A streamed body reaches the caller as a binary
+                                     ;; stream (http-protocol buffers octets): without
+                                     ;; this a text/* body was a character stream.
+                                     :force-binary (or (http-request-force-binary request)
+                                                       (and want-stream t))
+                                     :want-stream want-stream
+                                     :keep-alive t
+                                     :use-connection-pool t))))
                              (values body status resp-headers uri nil))
                          (dexador:http-request-failed (e)
                            (when (%proxy-refusal-p e)
@@ -1148,7 +1176,11 @@
                          (apply-response-content-encoding
                           (%wrap-streamed-body body pool read-timeout lisp-bio)
                           resp-headers
-                          :decompress (http-request-decompress request))
+                          :decompress (http-request-decompress request)
+                          :max-octets
+                          (and (not (streamp body)) body-limit)
+                          :max-codings
+                          codings-limit)
                        (when (and settle (streamp body*))
                          (setf body* (with-open-stream (s body*) (slurp-octets s))))
                        (make-instance 'http-response

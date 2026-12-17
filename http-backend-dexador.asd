@@ -1,16 +1,19 @@
 (defsystem "http-backend-dexador"
-  :version "0.2.12"
+  :version "0.3.0"
   :description "dexador sync backend for http-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "http-protocol" "0.7.0")
+  :depends-on (
+               ;; 0.8.0: http-response-too-large, client-response-limit, capped decode (#59)
+               (:version "http-protocol" "0.8.0")
                ;; egao1980/dexador fork: absolute-form to an HTTP proxy (0.9.16.1, #23),
                ;; non-blocking LISTEN on body streams (0.9.16.2, #45), refused
                ;; CONNECT, no resend on a read timeout, NIL Content-Type (0.9.16.3), a failed
                ;; request's stream abort-closed so a TLS shutdown error does not
                ;; replace a read timeout (0.9.16.4).
                ;; A body cut short signals END-OF-FILE, not padded or cut (0.9.16.6, #58).
-               (:version "dexador" "0.9.16.6")
+               ;; Response size limits, RESPONSE-TOO-LARGE (0.9.16.7, #59).
+               (:version "dexador" "0.9.16.7")
                ;; its socket conditions map to http-connection-error (#22)
                "usocket"
                "bordeaux-threads" "trivial-gray-streams"
@@ -58,7 +61,8 @@
                (:file "transport-errors-test")
                (:file "user-agent-test")
                (:file "request-head-test")
-               (:file "short-body-test"))
+               (:file "short-body-test")
+               (:file "response-limits-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))
