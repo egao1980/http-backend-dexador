@@ -135,8 +135,8 @@
      :ids ("lisp-bio-pool" "socket-bio-pool")
      ('(:read 5))
      (nil))
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing (format nil "#31: :verify t GET to the self-signed origin, timeout ~S: HTTP-TLS-ERROR naming the reason" timeout)
     (multiple-value-bind (r1) (%insecure-then-verifying timeout :first-verify t)
       (ok (typep r1 'http-tls-error) (%describe-outcome r1))
@@ -156,8 +156,8 @@
       (ok (equal "9" (and head (%header-value head "content-length")))))))
 
 (deftest refused-connect-is-http-connection-error
-  #+(or windows win32) (skip "Windows: dexador's WinHTTP backend refuses proxies")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador's WinHTTP backend refuses proxies")
+  #-(and (or windows win32) (not miser))
   (testing "#30: the proxy answers CONNECT with 502: HTTP-CONNECTION-ERROR naming it, no TLS"
     (multiple-value-bind (port stop log)
         (%recording-origin (lambda (target)
@@ -181,8 +181,8 @@
             "the proxy got the CONNECT")))))
 
 (deftest get-is-not-resent-after-a-read-timeout
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "#28: GET / pools a connection; GET /slow (:read 1, silent 3 s) on it times out once"
     (multiple-value-bind (results secs log)
         (%pooled-sequence 3 '((:get "/" (:read 1)) (:get "/slow" (:read 1))))

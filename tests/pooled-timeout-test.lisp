@@ -96,8 +96,8 @@
       (funcall stop))))
 
 (deftest read-timeout-on-pooled-http-connection
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "(:read 1) on a reused keep-alive connection ends 4 s of silence"
     (multiple-value-bind (r1 r2 secs)
         (%pooled-pair nil (make-http-timeout :read 1) 4)
@@ -107,8 +107,8 @@
                   (type-of r2) secs)))))
 
 (deftest short-timeout-does-not-poison-pooled-connection
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing ":timeout 1 on one request does not shorten a later :timeout 30 one"
     (multiple-value-bind (r1 r2 secs log)
         (%pooled-pair 1 30 2.5)
@@ -146,8 +146,8 @@
       (funcall stop))))
 
 (deftest keep-alive-still-reuses-connections
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "three GETs with one timeout share one connection; another timeout opens another"
     (multiple-value-bind (results secs log)
         (%pooled-sequence 0 '((:get "/a" (:read 3)) (:get "/b" (:read 3)) (:get "/c" (:read 3))
@@ -161,8 +161,8 @@
             (format nil "/d (:read 4) on its own connection: ~S" log))))))
 
 (deftest post-is-not-resent-after-a-read-timeout
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "GET / opens a pooled connection; POST /slow (:read 1, server silent 3 s) times out once"
     (multiple-value-bind (results secs log)
         (%pooled-sequence 3 '((:get "/" (:read 1)) (:post "/slow" (:read 1))))
@@ -177,8 +177,8 @@
             "the POST went out on a fresh connection, not the pooled one")))))
 
 (deftest post-connection-goes-back-to-the-pool
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "POST opens a fresh connection; the GET after it reuses that connection"
     (multiple-value-bind (results secs log)
         (%pooled-sequence 0 '((:post "/p" (:read 3)) (:get "/g" (:read 3))))

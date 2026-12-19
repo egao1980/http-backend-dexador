@@ -9,8 +9,8 @@
 (in-package #:http-backend-dexador/tests)
 
 (deftest plain-http-proxy-request-is-absolute-form
-  #+(or windows win32) (skip "Windows: dexador's WinHTTP backend refuses proxies")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador's WinHTTP backend refuses proxies")
+  #-(and (or windows win32) (not miser))
   (testing "http://origin.test/path?q=1 via an HTTP proxy: the proxy sees GET http://origin.test/path?q=1"
     (multiple-value-bind (port thread head) (%drip-server 2 0)
       (let* ((backend (make-dexador-backend))

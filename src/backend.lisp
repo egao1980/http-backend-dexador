@@ -181,7 +181,7 @@
    Accept / Connection is dropped, and a removed User-Agent is an empty
    agent (#50). A NIL Content-Type stays (dexador sends none for it)."
   (declare (ignorable proxy headers))
-  #+(or windows win32)
+  #+(and (or windows win32) (not miser))
   (when (some #'%removed-default-header-p headers)
     (let ((ua (assoc "user-agent" headers :test #'string-equal))
           (args (copy-list args)))
@@ -195,7 +195,7 @@
   (cond
     (*dexador-request-fn*
      (apply *dexador-request-fn* url args))
-    #+(or windows win32)
+    #+(and (or windows win32) (not miser))
     (proxy
      ;; dexador 0.9.16's WinHTTP backend ignores :proxy and opens its session
      ;; with WINHTTP_ACCESS_TYPE_NO_PROXY: going direct would bypass the proxy
@@ -203,7 +203,7 @@
      (error 'unsupported-operation
             :operation :proxy
             :message (format nil "http-backend-dexador: dexador's WinHTTP backend cannot use a proxy (~A); use http-backend-winhttp or http-backend-async" proxy)))
-    #+(or windows win32)
+    #+(and (or windows win32) (not miser))
     (*total-watchdog*
      (funcall *total-watchdog* (%detached-dexador-call #'dexador:request url args)))
     (t
@@ -236,7 +236,7 @@
                           (:class (find-class symbol nil)))))))
              +internals+))
 
-#+(or windows win32)
+#+(and (or windows win32) (not miser))
 (let ((missing (%missing-internals)))
   (when missing
     (cerror "Load the backend anyway."
@@ -305,9 +305,9 @@
                            :detail (%condition-text condition)
                            :message (format nil "dexador: ~A" (%condition-text condition))))
           ((%timeout-error-p condition) nil)
-          #-(or windows win32)
+          #-(and (or windows win32) (not miser))
           ((%lisp-bio-failure-p condition) (make 'http-connection-error))
-          #-(or windows win32)
+          #-(and (or windows win32) (not miser))
           ((typep condition 'cl-stack-ssl:cl+ssl-error) (make 'http-tls-error))
           ((let ((code (%winhttp-error-code condition)))
              (and code (member code +winhttp-tls-codes+)))
@@ -339,9 +339,9 @@
    1.5 s, not 2). On Windows dexador 0.9.16.5 keeps it as a deadline on each
    WinHTTP read, a float too (#41). Other Lisps differ: whole seconds there
    (%DEXADOR-SECONDS)."
-  #+(or sbcl windows win32)
+  #+(or sbcl (and (or windows win32) (not miser)))
   (and seconds (float (if (plusp seconds) seconds 1) 1.0))
-  #-(or sbcl windows win32)
+  #-(or sbcl (and (or windows win32) (not miser)))
   (%dexador-seconds seconds))
 
 (defun %dexador-timeouts (request client)
@@ -377,9 +377,9 @@
    the socket stream failed, a timeout included: the BIO catches the Lisp
    condition and leaves only its own source file in the OpenSSL error queue.
    Never on Windows, where dexador runs over WinHTTP, not cl+ssl."
-  #+(or windows win32) (declare (ignore condition))
-  #+(or windows win32) nil
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (declare (ignore condition))
+  #+(and (or windows win32) (not miser)) nil
+  #-(and (or windows win32) (not miser))
   (and (typep condition 'cl-stack-ssl:cl+ssl-error)
        (search "bio.lisp" (ignore-errors (princ-to-string condition)))
        t))
@@ -405,9 +405,9 @@
    redirect to https:// is read over the same BIO (#24). Never on Windows:
    dexador runs over WinHTTP there, whose receive timeout holds for HTTPS
    too."
-  #+(or windows win32) (declare (ignore url explicit-read want-stream max-redirects))
-  #+(or windows win32) nil
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (declare (ignore url explicit-read want-stream max-redirects))
+  #+(and (or windows win32) (not miser)) nil
+  #-(and (or windows win32) (not miser))
   (and (or explicit-read want-stream)
        (or (%https-url-p url)
            (and max-redirects (plusp max-redirects)))
@@ -717,11 +717,11 @@
                         ((and read (>= secs (* 0.95 read)))
                          (timeout "read" read))))))))
         (handler-case
-            #-(or windows win32)
+            #-(and (or windows win32) (not miser))
           (let ((cl+ssl:*default-unwrap-stream-p*
                  (if lisp-bio nil cl+ssl:*default-unwrap-stream-p*)))
             (%call-with-deadline total thunk))
-          #+(or windows win32)
+          #+(and (or windows win32) (not miser))
           (let ((*total-watchdog*
                  (and total
                       (lambda (call)
@@ -865,7 +865,7 @@
    0. A body with no Content-Type gets a NIL-valued one, so dexador writes
    none (#35); on Windows too, where dexador's WinHTTP backend otherwise
    sends octets and headers as they are."
-  #+(or windows win32)
+  #+(and (or windows win32) (not miser))
   (values content
           (if (and content
                    *dexador-nil-content-type*
@@ -875,7 +875,7 @@
               ;; without one it adds application/octet-stream.
               (append headers (list (cons "content-type" nil)))
               headers))
-  #-(or windows win32)
+  #-(and (or windows win32) (not miser))
   (let* ((entry (assoc "content-type" headers :test #'string-equal))
          (type (cdr entry))
          (content (if (and (null content) (stringp type))

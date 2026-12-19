@@ -63,8 +63,8 @@
             (ok (< secs 2) (format nil "returned after ~,1F s" secs))))))))
 
 (deftest stream-body-timeout-https-after-redirect
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "http:// → 301 → https://, :timeout 2.0, streamed body silent for 6 s: the read ends as on a direct https:// URL"
     (multiple-value-bind (tls-port tls-thread) (%drip-server 2 6 :tls t)
       (declare (ignore tls-thread))

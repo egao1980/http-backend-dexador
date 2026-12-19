@@ -41,8 +41,8 @@
                            timeout)))
 
 (deftest stream-body-timeout-http-control
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "control: plain HTTP, :timeout 2.0, streamed body silent for 6 s"
     (multiple-value-bind (res secs) (%stalled-stream nil 2.0)
       (ok (and (typep res 'condition) (< secs 4.0))
@@ -50,8 +50,8 @@
                   (if (typep res 'condition) (type-of res) res) secs)))))
 
 (deftest stream-body-timeout-https
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "HTTPS, :timeout 2.0, streamed body silent for 6 s: the read must end as on plain HTTP"
     (multiple-value-bind (res secs) (%stalled-stream t 2.0)
       (ok (and (typep res 'condition) (< secs 4.0))
@@ -59,8 +59,8 @@
                   (if (typep res 'condition) (type-of res) res) secs)))))
 
 (deftest stream-body-timeout-https-default
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "HTTPS, (:connect 2 :read 2 :total 2), streamed body silent for 6 s"
     (multiple-value-bind (res secs) (%stalled-stream t '(:connect 2 :read 2 :total 2))
       (ok (and (typep res 'condition) (< secs 4.0))

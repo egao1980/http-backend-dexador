@@ -130,7 +130,7 @@
                              :url "https://example.com/"
                              :form-data '(("q" . "hi there"))))
     (ok (string-equal "application/x-www-form-urlencoded" seen-ct))
-    #-(or windows win32)
+    #-(and (or windows win32) (not miser))
     (ok (stringp seen-content) "an urlencoded body reaches dexador as a string")
     (ok (equalp (%bytes "q=hi+there") (coerce-to-octets seen-content)))))
 
@@ -298,9 +298,9 @@
       ;; SBCL (usocket's fd-stream timeout) and Windows (dexador 0.9.16.5's
       ;; per-read WinHTTP deadline) keep a float, so it stays exact; other
       ;; Lisps get whole seconds.
-      #+(or sbcl windows win32)
+      #+(or sbcl (and (or windows win32) (not miser)))
       (ok (= 2.25 seen-read) (format nil "read timeout ~S" seen-read))
-      #-(or sbcl windows win32)
+      #-(or sbcl (and (or windows win32) (not miser)))
       (ok (eql 3 seen-read)))))
 
 (define-condition %usocket-timeout-error (error) ()
