@@ -42,9 +42,9 @@
   (multiple-value-bind (pool unwrap binary)
       (%pool-for "https://example.com/" :timeout 2.0 :want-stream t :force-binary nil)
     (declare (ignore pool))
-    #-(or windows win32)
+    #-(and (or windows win32) (not miser))
     (ok (null unwrap) "HTTPS :want-stream t: the Lisp BIO, so the read timeout holds for the body")
-    #+(or windows win32)
+    #+(and (or windows win32) (not miser))
     (ok unwrap "Windows: dexador runs over WinHTTP")
     (ok binary "a streamed body is binary, even with :force-binary nil"))
   (multiple-value-bind (pool unwrap binary)
@@ -52,14 +52,14 @@
     (declare (ignore pool))
     (ok unwrap "without :want-stream a bare TOTAL keeps the socket BIO")
     (ok (null binary) "an unstreamed body keeps the request's :force-binary"))
-  #-(or windows win32)
+  #-(and (or windows win32) (not miser))
   (ok (not (eq (%pool-for "https://example.com/" :timeout 2.0 :want-stream t)
                (%pool-for "https://example.com/" :timeout 2.0)))
       "Lisp-BIO and socket-BIO HTTPS connections live in different pools"))
 
 (deftest streamed-body-timeouts-are-http-timeout-errors
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (dolist (tls '(nil t))
     (testing (format nil "~:[HTTP~;HTTPS~], :timeout 2.0, streamed body silent for 6 s" tls)
       (multiple-value-bind (res secs) (%stalled-stream tls 2.0)
@@ -115,8 +115,8 @@
       (funcall stop))))
 
 (deftest streamed-connection-goes-back-to-the-pool
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "a streamed body read to the end gives its connection to the next request"
     (multiple-value-bind (bodies log)
         (%stream-steps '(("/s1" :all) ("/g" :get) ("/s2" :all)))
@@ -125,8 +125,8 @@
           (format nil "one connection: ~S" log)))))
 
 (deftest unread-streamed-connection-is-not-pooled
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "a streamed body closed before its end closes its connection"
     ;; A one-octet buffer: the body is not read ahead, so it has not ended
     ;; when it is closed.

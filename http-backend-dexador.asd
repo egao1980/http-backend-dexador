@@ -1,5 +1,5 @@
 (defsystem "http-backend-dexador"
-  :version "0.3.0"
+  :version "0.3.1"
   :description "dexador sync backend for http-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -13,15 +13,15 @@
                ;; replace a read timeout (0.9.16.4).
                ;; A body cut short signals END-OF-FILE, not padded or cut (0.9.16.6, #58).
                ;; Response size limits, RESPONSE-TOO-LARGE (0.9.16.7, #59).
-               (:version "dexador" "0.9.16.7")
+               (:version "dexador" "0.9.16.8")
                ;; its socket conditions map to http-connection-error (#22)
                "usocket"
                "bordeaux-threads" "trivial-gray-streams"
                ;; off Windows dexador talks TLS through cl+ssl; the backend binds
                ;; its *default-unwrap-stream-p* (on Windows dexador uses WinHTTP)
-               (:feature (:not (:or :windows :win32)) "cl+ssl")
+               (:feature (:or (:not (:or :windows :win32)) :miser) "cl+ssl")
                ;; cl-stack-ssl:cl+ssl-error, the exported type of cl+ssl's conditions (#57)
-               (:feature (:not (:or :windows :win32)) (:version "cl-stack-ssl" "3.5.9.16"))
+               (:feature (:or (:not (:or :windows :win32)) :miser) (:version "cl-stack-ssl" "3.5.9.16"))
                ;; dexador's cookie jars: a call SEND may give up on gets a copy (#29)
                "cl-cookie"
                "babel" "quri")

@@ -79,10 +79,10 @@
     (let ((outcome (%body-outcome text want-stream)))
       ;; WinHTTP calls a chunked body cut short an invalid server response
       ;; (ERROR 12152): a connection error, not an incomplete response.
-      (ok (typep outcome #+(or windows win32) (if (search "chunked" text)
-                                                  'http-connection-error
-                                                  'http-incomplete-response)
-                 #-(or windows win32) 'http-incomplete-response)
+      (ok (typep outcome #+(and (or windows win32) (not miser)) (if (search "chunked" text)
+                                                                    'http-connection-error
+                                                                    'http-incomplete-response)
+                 #-(and (or windows win32) (not miser)) 'http-incomplete-response)
           (format nil "~A: ~A" (type-of outcome) outcome)))))
 
 (deftest-parametrize whole-body-is-read-in-full

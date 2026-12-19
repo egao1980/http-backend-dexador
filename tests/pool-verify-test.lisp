@@ -92,16 +92,16 @@
       (format nil "~A: ~A" (type-of r) r)))
 
 (deftest verifying-client-rejects-the-test-certificate
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "control: a :verify t client alone does not accept the self-signed test certificate"
     (multiple-value-bind (r1 r2) (%insecure-then-verifying '(:read 5) :first-verify t)
       (ok (not (typep r1 'http-response)) (format nil "first :verify t GET: ~A" (%describe-result r1)))
       (ok (not (typep r2 'http-response)) (format nil "second :verify t GET: ~A" (%describe-result r2))))))
 
 (deftest insecure-connection-not-reused-for-verify-read-phase
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "HTTPS with a read phase (the Lisp-BIO pool): :verify nil GET, then a :verify t GET"
     (multiple-value-bind (r1 r2 log) (%insecure-then-verifying '(:read 5))
       (ok (typep r1 'http-response) (format nil ":verify nil GET: ~A" (%describe-result r1)))
@@ -110,8 +110,8 @@
                   (%describe-result r2) log)))))
 
 (deftest insecure-connection-not-reused-for-verify-default-timeout
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (testing "HTTPS with the default timeout (the socket-BIO pool): :verify nil GET, then a :verify t GET"
     (multiple-value-bind (r1 r2 log) (%insecure-then-verifying nil)
       (ok (typep r1 'http-response) (format nil ":verify nil GET: ~A" (%describe-result r1)))

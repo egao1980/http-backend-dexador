@@ -101,8 +101,8 @@
         (%finish-server port thread release)))))
 
 (deftest streamed-keep-alive-body-listens
-  #+(or windows win32) (skip "Windows: dexador runs over WinHTTP")
-  #-(or windows win32)
+  #+(and (or windows win32) (not miser)) (skip "Windows: dexador runs over WinHTTP")
+  #-(and (or windows win32) (not miser))
   (dolist (framing '(:chunked :chunked-close :length))
     (testing (format nil "~(~A~) body, origin holds back the second event" framing)
       (let ((r (%listen-run framing)))

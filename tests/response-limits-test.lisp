@@ -43,9 +43,9 @@
                  (%latin-1 body))))
 
 (deftest response-head-limit
-  #+(or windows win32)
+  #+(and (or windows win32) (not miser))
   (skip "WinHTTP reads the head")
-  #-(or windows win32)
+  #-(and (or windows win32) (not miser))
   (let ((endless (concatenate 'string "HTTP/1.1 200 OK" (%crlf-lines "")
                               "X-Long: " (make-string 20000 :initial-element #\x))))
     (let ((outcome (%limited-outcome endless '(:max-response-header-octets 8192))))
@@ -59,9 +59,9 @@
         "a head under it")))
 
 (deftest response-body-limit
-  #+(or windows win32)
+  #+(and (or windows win32) (not miser))
   (skip "WinHTTP reads the body")
-  #-(or windows win32)
+  #-(and (or windows win32) (not miser))
   (progn
     (testing "a declared Content-Length over the limit: refused before it is allocated"
       (let* ((before #+sbcl (sb-ext:get-bytes-consed) #-sbcl 0)
