@@ -1,5 +1,5 @@
 (defsystem "http-backend-dexador"
-  :version "0.3.2"
+  :version "0.3.3"
   :description "dexador sync backend for http-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -16,6 +16,7 @@
                (:version "dexador" "0.9.16.8")
                ;; its socket conditions map to http-connection-error (#22)
                "usocket"
+               (:version "io-socket" "0.12.0")
                "bordeaux-threads" "trivial-gray-streams"
                ;; off Windows dexador talks TLS through cl+ssl; the backend binds
                ;; its *default-unwrap-stream-p* (on Windows dexador uses WinHTTP)
