@@ -18,8 +18,8 @@
     (ok (null (gethash "content-encoding" headers)))
     (ok (string= "text/plain" (gethash "content-type" headers)))))
 
-(deftest apply-ce-decodes-br-when-available
-  (when (content-coding-supported-p :br)
+(deftest apply-ce-decodes-br
+  (testing "br (#66: http-encoding-brotli loads with this system)"
     (let* ((raw (%bytes "brotli body"))
            (enc (encode-content-coding :br raw :quality 4)))
       (multiple-value-bind (body headers)
@@ -27,6 +27,56 @@
            enc (%ht "content-encoding" "br"))
         (ok (equalp raw body))
         (ok (null (gethash "content-encoding" headers)))))))
+
+(deftest apply-ce-decodes-zstd
+  (testing "zstd (#66: http-encoding-zstd loads with this system)"
+    (let* ((raw (%bytes "zstd body"))
+           (enc (encode-content-coding :zstd raw)))
+      (multiple-value-bind (body headers)
+          (apply-response-content-encoding
+           enc (%ht "content-encoding" "zstd"))
+        (ok (equalp raw body))
+        (ok (null (gethash "content-encoding" headers)))))))
+
+(deftest content-codings-load-with-the-system
+  "#66: http-protocol 0.10.0's content-coding probe never runs ASDF at request
+   time. The backends the dexador backend decodes and offers are dependencies,
+   loaded with this system, and all appear in Accept-Encoding."
+  (let ((deps (asdf:system-depends-on (asdf:find-system "http-backend-dexador"))))
+    (dolist (name '("http-encoding-chipz" "http-encoding-brotli" "http-encoding-zstd"))
+      (ok (find name deps :test #'equal
+                          :key (lambda (d) (if (consp d) (second d) d)))
+          (format nil "~A is a dependency" name))
+      (ok (asdf:component-loaded-p name) (format nil "~A loaded" name))))
+  (ok (typep (make-dexador-backend) 'dexador-backend))
+  (let ((codings (parse-content-encoding (default-accept-encoding :as :string))))
+    (dolist (coding '(:gzip :deflate :br :zstd))
+      (ok (member coding codings)
+          (format nil "~A offered in Accept-Encoding (~{~A~^, ~})" coding codings)))))
+
+(deftest make-dexador-backend-never-touches-asdf
+  "#66: the encodings load with the system, so MAKE-DEXADOR-BACKEND never
+   calls ASDF or the probe (no recursive OPERATE in a consumer's test-op)."
+  (let ((operate-calls 0)
+        (probe-calls 0))
+    #+sbcl (sb-int:encapsulate 'asdf:operate 'count-calls
+                               (lambda (f &rest args)
+                                 (incf operate-calls)
+                                 (apply f args)))
+    #+sbcl (sb-int:encapsulate 'content-coding-supported-p 'count-calls
+                               (lambda (f &rest args)
+                                 (incf probe-calls)
+                                 (apply f args)))
+    (unwind-protect
+         (dotimes (i 3)
+           (ok (typep (make-dexador-backend) 'dexador-backend)))
+      #+sbcl (sb-int:unencapsulate 'asdf:operate 'count-calls)
+      #+sbcl (sb-int:unencapsulate 'content-coding-supported-p 'count-calls))
+    #+sbcl (progn
+             (ok (zerop operate-calls)
+                 (format nil "ASDF:OPERATE called ~D times" operate-calls))
+             (ok (zerop probe-calls)
+                 (format nil "content-coding-supported-p called ~D times" probe-calls)))))
 
 (deftest send-via-mock-dexador
   (let* ((backend (make-instance 'dexador-backend))

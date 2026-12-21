@@ -1,10 +1,10 @@
 # http-backend-dexador
 
-MIT. Sync [`http-protocol`](https://github.com/egao1980/http-protocol) backend over [dexador](https://github.com/fukamachi/dexador). **OCI: 0.3.0.**
+MIT. Sync [`http-protocol`](https://github.com/egao1980/http-protocol) backend over [dexador](https://github.com/fukamachi/dexador). **OCI: 0.3.2.**
 
 | Concern | Behavior |
 |---------|----------|
-| `Accept-Encoding` | `default-accept-encoding`. The encoding backends are soft-loaded once per image through http-protocol's cached probe. |
+| `Accept-Encoding` | `default-accept-encoding`. gzip / deflate (`http-encoding-chipz`), `br` (`http-encoding-brotli`) and `zstd` (`http-encoding-zstd`) load with the system, none at run time (#66); `snappy` is offered only when the app loads `http-encoding-snappy`. |
 | Response CE | Auto-decode. Dexador already unwraps gzip/deflate; this backend handles `br` / `zstd` |
 | Request CE | Opt-in `:content-encoding` |
 | Headers | http-protocol `merge-headers` (0.2.10): a request header replaces the client header of the same name; a NIL value sends none, also of the `User-Agent`, `Host`, `Accept` and `Connection` dexador adds itself (#50). A method or header name that is not an RFC 9110 token, CR / LF / NUL in a header value, or a space or control character in the URL signals `http-protocol-error` before anything is sent, on every redirect hop too (0.2.12, #56); the message names the header, never its value. |

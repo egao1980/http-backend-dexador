@@ -1,7 +1,7 @@
 (in-package #:http-backend-dexador)
 
 ;;; Sync http-protocol backend over dexador.
-;;; Soft-load content encodings via http-protocol probes.
+;;; Content-Encoding backends load with the system, never at run time.
 ;;; Bodies are streams/octets only — no filesystem interaction.
 
 (defclass dexador-backend (http-backend)
@@ -13,19 +13,10 @@
   (declare (ignore backend))
   '(:http/1.1))
 
-(defun %soft-load-content-codings ()
-  "Soft-load the optional Content-Encoding backends through http-protocol's
-   cached probe: CONTENT-CODING-SUPPORTED-P loads a coding's system once and
-   caches a miss. A backend is made per facade request (cl-stack-http
-   ENSURE-HTTP-BACKEND); an ASDF:LOAD-SYSTEM per coding per call re-planned
-   four trees each time and warned about recursive ASDF use inside an
-   operation (#26)."
-  (dolist (coding '(:gzip :br :zstd :snappy))
-    (ignore-errors (content-coding-supported-p coding))))
-
 (defun make-dexador-backend ()
-  "Return a DEXADOR-BACKEND. Content encodings are soft-loaded, once per image."
-  (%soft-load-content-codings)
+  "Return a DEXADOR-BACKEND. The Content-Encoding backends (gzip / deflate,
+   br, zstd) load with this system, so this never calls ASDF: safe inside a
+   running operation such as a test-op (#66). Cheap to call per request."
   (make-instance 'dexador-backend))
 
 (defvar *dexador-request-fn* nil
