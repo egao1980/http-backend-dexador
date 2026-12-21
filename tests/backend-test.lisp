@@ -370,6 +370,29 @@
                                           :url "https://example.com/"))
                  'http-timeout-error))))
 
+(deftest total-timeout-holds-on-every-lisp
+  "A bare TOTAL timeout fires as HTTP-TIMEOUT-ERROR on every Lisp
+   (io-socket deadline on SBCL, watchdog elsewhere)."
+  (let* ((backend (make-dexador-backend))
+         (client (make-http-client backend :verify nil))
+         (start (get-internal-real-time))
+         (result
+           (handler-case
+               (let ((*dexador-request-fn*
+                       (lambda (url &rest args)
+                         (declare (ignore url args))
+                         (sleep 3)
+                         (values (%bytes "late") 200 (%ht) "http://example.com/"))))
+                 (send backend client
+                       (make-http-request :method :get
+                                          :url "http://example.com/"
+                                          :timeout 0.3)))
+             (error (e) e)))
+         (secs (/ (- (get-internal-real-time) start)
+                  (float internal-time-units-per-second 1d0))))
+    (ok (typep result 'http-timeout-error) (format nil "got ~A" result))
+    (ok (< secs 1.5) (format nil "returned after ~,1F s" secs))))
+
 (deftest send-passes-cookie-jar
   (let* ((backend (make-instance 'dexador-backend))
          (client (make-http-client backend))

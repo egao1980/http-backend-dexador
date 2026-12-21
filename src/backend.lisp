@@ -376,15 +376,13 @@
        t))
 
 (defun %call-with-deadline (seconds thunk)
-  "Call THUNK under an SBCL deadline of SECONDS (NIL: no deadline). Every
-   blocking socket wait checks it: plain fd-streams, cl+ssl's socket BIO and
-   connect. Elsewhere THUNK runs without one."
-  #+sbcl
+  "Call THUNK under an io-socket IO deadline of SECONDS (NIL: no deadline).
+   On SBCL that also arms the SBCL deadline and translates its expiry to
+   IO-SOCKET:IO-TIMEOUT; elsewhere it binds *IO-DEADLINE* (TOTAL uses the
+   watchdog there)."
   (if seconds
-      (sb-sys:with-deadline (:seconds seconds) (funcall thunk))
-      (funcall thunk))
-  #-sbcl
-  (progn seconds (funcall thunk)))
+      (io-socket:with-io-deadline (seconds) (funcall thunk))
+      (funcall thunk)))
 
 (defun %needs-lisp-bio-p (url explicit-read &optional want-stream max-redirects)
   "True for a request whose TLS reads must see the connection's read
@@ -679,17 +677,17 @@
    protocol timeouts dexador does not enforce itself (#24, #29), signalling
    HTTP-TIMEOUT-ERROR.
 
-   TOTAL caps the attempt. Off Windows (SBCL) that is a deadline, which
-   every socket wait checks. On Windows dexador runs over WinHTTP, whose
-   blocking calls no deadline reaches: each dexador call goes through
-   *TOTAL-WATCHDOG*, so SEND waits for it no longer than what is left of
-   TOTAL (%CALL-WITH-WATCHDOG). READ (an explicit read phase TOTAL does not
-   cover) matters for HTTPS only: dexador puts its :read-timeout on the
-   socket's fd-stream, but cl+ssl's default socket BIO reads the raw
-   descriptor, so the timeout never fired. LISP-BIO (set for those requests)
-   makes cl+ssl read through the fd-stream, so silence longer than READ ends
-   the read as it does for plain HTTP. The BIO reports that as a generic
-   ssl-error; one that comes after READ (or TOTAL) seconds is the timeout."
+   TOTAL caps the attempt. On SBCL off Windows that is an io-socket deadline,
+   which every socket wait checks; elsewhere (Windows' WinHTTP, and non-SBCL
+   Lisps) each dexador call goes through *TOTAL-WATCHDOG*, so SEND waits for
+   it no longer than what is left of TOTAL (%CALL-WITH-WATCHDOG). READ (an
+   explicit read phase TOTAL does not cover) matters for HTTPS only: dexador
+   puts its :read-timeout on the socket's fd-stream, but cl+ssl's default
+   socket BIO reads the raw descriptor, so the timeout never fired. LISP-BIO
+   (set for those requests) makes cl+ssl read through the fd-stream, so
+   silence longer than READ ends the read as it does for plain HTTP. The BIO
+   reports that as a generic ssl-error; one that comes after READ (or TOTAL)
+   seconds is the timeout."
   (let ((start (get-internal-real-time)))
     (flet ((elapsed ()
              (/ (- (get-internal-real-time) start)
@@ -700,28 +698,32 @@
                                      phase seconds))))
       (handler-bind
           ((error
-            (lambda (c)
-              (when (and lisp-bio (%lisp-bio-failure-p c))
-                (let ((secs (elapsed)))
-                  (cond ((and total (>= secs (* 0.95 total)))
-                         (timeout "total" total))
-                        ((and read (>= secs (* 0.95 read)))
-                         (timeout "read" read))))))))
-        (handler-case
-            #-(and (or windows win32) (not miser))
-          (let ((cl+ssl:*default-unwrap-stream-p*
-                 (if lisp-bio nil cl+ssl:*default-unwrap-stream-p*)))
-            (%call-with-deadline total thunk))
-          #+(and (or windows win32) (not miser))
-          (let ((*total-watchdog*
-                 (and total
-                      (lambda (call)
-                        (%call-with-watchdog (- total (elapsed)) call
-                                             (lambda () (timeout "total" total)))))))
-            (%call-with-deadline total thunk))
-          #+sbcl
-          (sb-sys:deadline-timeout ()
-            (timeout "total" total)))))))
+             (lambda (c)
+               (when (and lisp-bio (%lisp-bio-failure-p c))
+                 (let ((secs (elapsed)))
+                   (cond ((and total (>= secs (* 0.95 total)))
+                          (timeout "total" total))
+                         ((and read (>= secs (* 0.95 read)))
+                          (timeout "read" read))))))))
+        (let ((run (lambda ()
+                     #+(and sbcl (not (or windows win32)))
+                     (%call-with-deadline total thunk)
+                     #-(and sbcl (not (or windows win32)))
+                     (let ((*total-watchdog*
+                             (and total
+                                  (lambda (call)
+                                    (%call-with-watchdog (- total (elapsed)) call
+                                                         (lambda () (timeout "total" total)))))))
+                       (%call-with-deadline total thunk)))))
+          (handler-case
+              #-(and (or windows win32) (not miser))
+            (let ((cl+ssl:*default-unwrap-stream-p*
+                    (if lisp-bio nil cl+ssl:*default-unwrap-stream-p*)))
+              (funcall run))
+            #+(and (or windows win32) (not miser))
+            (funcall run)
+            (io-socket:io-timeout ()
+              (timeout "total" total))))))))
 
 (defvar *dexador-absolute-form*
   (let ((system (asdf:find-system "dexador" nil)))
