@@ -20,28 +20,33 @@
 
 (deftest apply-ce-decodes-br
   (testing "br (#66: http-encoding-brotli loads with this system)"
-    (let* ((raw (%bytes "brotli body"))
-           (enc (encode-content-coding :br raw :quality 4)))
-      (multiple-value-bind (body headers)
-          (apply-response-content-encoding
-           enc (%ht "content-encoding" "br"))
-        (ok (equalp raw body))
-        (ok (null (gethash "content-encoding" headers)))))))
+    (if (not (content-coding-supported-p :br))
+        (skip "brotli native unavailable")
+        (let* ((raw (%bytes "brotli body"))
+               (enc (encode-content-coding :br raw :quality 4)))
+          (multiple-value-bind (body headers)
+              (apply-response-content-encoding
+               enc (%ht "content-encoding" "br"))
+            (ok (equalp raw body))
+            (ok (null (gethash "content-encoding" headers))))))))
 
 (deftest apply-ce-decodes-zstd
   (testing "zstd (#66: http-encoding-zstd loads with this system)"
-    (let* ((raw (%bytes "zstd body"))
-           (enc (encode-content-coding :zstd raw)))
-      (multiple-value-bind (body headers)
-          (apply-response-content-encoding
-           enc (%ht "content-encoding" "zstd"))
-        (ok (equalp raw body))
-        (ok (null (gethash "content-encoding" headers)))))))
+    (if (not (content-coding-supported-p :zstd))
+        (skip "zstd native unavailable")
+        (let* ((raw (%bytes "zstd body"))
+               (enc (encode-content-coding :zstd raw)))
+          (multiple-value-bind (body headers)
+              (apply-response-content-encoding
+               enc (%ht "content-encoding" "zstd"))
+            (ok (equalp raw body))
+            (ok (null (gethash "content-encoding" headers))))))))
 
 (deftest content-codings-load-with-the-system
   "#66: http-protocol 0.10.0's content-coding probe never runs ASDF at request
    time. The backends the dexador backend decodes and offers are dependencies,
-   loaded with this system, and all appear in Accept-Encoding."
+   loaded with this system; Accept-Encoding offers br/zstd only when their
+   optional native library is present."
   (let ((deps (asdf:system-depends-on (asdf:find-system "http-backend-dexador"))))
     (dolist (name '("http-encoding-chipz" "http-encoding-brotli" "http-encoding-zstd"))
       (ok (find name deps :test #'equal
@@ -51,32 +56,42 @@
   (ok (typep (make-dexador-backend) 'dexador-backend))
   (let ((codings (parse-content-encoding (default-accept-encoding :as :string))))
     (dolist (coding '(:gzip :deflate :br :zstd))
-      (ok (member coding codings)
-          (format nil "~A offered in Accept-Encoding (~{~A~^, ~})" coding codings)))))
+      (let ((supported (content-coding-supported-p coding))
+            (offered (member coding codings)))
+        (ok (eq (and supported t) (and offered t))
+            (format nil "~A offered iff supported (supported ~A, offered ~A)"
+                    coding supported offered))))
+    (ok (equal codings (available-content-codings :warn nil))
+        "default Accept-Encoding is the available codings")))
+
+(defmacro %counting-calls ((fn counter) &body body)
+  "Run BODY with FN's function cell replaced by a counter of calls."
+  (let ((old (gensym "OLD")))
+    `(let ((,old (fdefinition ',fn)))
+       (flet ((install (function)
+                #+sbcl (sb-ext:without-package-locks (setf (fdefinition ',fn) function))
+                #-sbcl (setf (fdefinition ',fn) function)))
+         (unwind-protect
+              (progn
+                (install (lambda (&rest args)
+                           (incf ,counter)
+                           (apply ,old args)))
+                ,@body)
+           (install ,old))))))
 
 (deftest make-dexador-backend-never-touches-asdf
   "#66: the encodings load with the system, so MAKE-DEXADOR-BACKEND never
    calls ASDF or the probe (no recursive OPERATE in a consumer's test-op)."
   (let ((operate-calls 0)
         (probe-calls 0))
-    #+sbcl (sb-int:encapsulate 'asdf:operate 'count-calls
-                               (lambda (f &rest args)
-                                 (incf operate-calls)
-                                 (apply f args)))
-    #+sbcl (sb-int:encapsulate 'content-coding-supported-p 'count-calls
-                               (lambda (f &rest args)
-                                 (incf probe-calls)
-                                 (apply f args)))
-    (unwind-protect
-         (dotimes (i 3)
-           (ok (typep (make-dexador-backend) 'dexador-backend)))
-      #+sbcl (sb-int:unencapsulate 'asdf:operate 'count-calls)
-      #+sbcl (sb-int:unencapsulate 'content-coding-supported-p 'count-calls))
-    #+sbcl (progn
-             (ok (zerop operate-calls)
-                 (format nil "ASDF:OPERATE called ~D times" operate-calls))
-             (ok (zerop probe-calls)
-                 (format nil "content-coding-supported-p called ~D times" probe-calls)))))
+    (%counting-calls (asdf:operate operate-calls)
+                     (%counting-calls (content-coding-supported-p probe-calls)
+                                      (dotimes (i 3)
+                                        (ok (typep (make-dexador-backend) 'dexador-backend)))))
+    (ok (zerop operate-calls)
+        (format nil "ASDF:OPERATE called ~D times" operate-calls))
+    (ok (zerop probe-calls)
+        (format nil "content-coding-supported-p called ~D times" probe-calls))))
 
 (deftest send-via-mock-dexador
   (let* ((backend (make-instance 'dexador-backend))
