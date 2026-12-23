@@ -439,16 +439,23 @@
          (client (make-http-client backend))
          (seen-jar nil)
          (*dexador-request-fn*
-          (lambda (url &key cookie-jar &allow-other-keys)
-            (declare (ignore url))
-            (setf seen-jar cookie-jar)
-            (values #() 200
-                    (%ht "set-cookie" "sid=abc; Path=/")
-                    "https://example.com/"))))
+           (lambda (url &key cookie-jar &allow-other-keys)
+             (declare (ignore url))
+             (setf seen-jar cookie-jar)
+             (values #() 200
+                     (%ht "set-cookie" "sid=abc; Path=/")
+                     "https://example.com/"))))
     (let ((res (send backend client
                      (make-http-request :method :get
                                         :url "https://example.com/"
+                                        :timeout 5
                                         :cookies '(("x" . "1"))))))
+      ;; A timed-out worker may still be using its request jar.
+      #+(and sbcl (not (or windows win32)))
       (ok (eq seen-jar (http-client-cookie-jar client)))
+      #-(and sbcl (not (or windows win32)))
+      (ok (not (eq seen-jar (http-client-cookie-jar client))))
       (ok (plusp (length (cl-cookie:cookie-jar-cookies seen-jar))))
+      (ok (= 2 (length (cl-cookie:cookie-jar-cookies (http-client-cookie-jar client))))
+          "the caller keeps both the request and response cookies")
       (ok (plusp (length (response-cookies res)))))))
