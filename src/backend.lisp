@@ -89,16 +89,15 @@
             (values decoded ht))))))))
 
 (defvar *total-watchdog* nil
-  "Windows, while %CALL-WITH-TIMEOUTS runs an attempt that has a TOTAL: a
-   function of one thunk, a dexador call, that runs it in a thread of its own
-   and gives up on it when what is left of TOTAL runs out
-   (%CALL-WITH-WATCHDOG). %CALL-DEXADOR sends each real dexador call through
-   it. NIL otherwise.")
+  "When bound, run each request thunk in a worker with the remaining TOTAL budget.")
 
 (defparameter +dexador-specials+
   '(dexador:*dexador-backend* dexador:*connection-pool* dexador:*use-connection-pool*
     dexador:*default-connect-timeout* dexador:*default-read-timeout*
     dexador:*default-proxy* dexador:*verbose* dexador:*not-verify-ssl*
+    ;; Carry the request deadline and TLS read policy into the worker.
+    io-socket:*io-deadline*
+    #-(and (or windows win32) (not miser)) cl+ssl:*default-unwrap-stream-p*
     ;; the WinHTTP session agent when no User-Agent is given (#50)
     dexador.util:*default-user-agent*
     ;; the client's response size limits (#59)
@@ -165,7 +164,7 @@
 
 (defun %call-dexador (url &rest args &key proxy headers &allow-other-keys)
   "One dexador request: *DEXADOR-REQUEST-FN* (tests), else DEXADOR:REQUEST.
-   On Windows a proxy is refused (#23), and a call under a TOTAL goes
+   WinHTTP refuses a proxy (#23). On watchdog platforms a call with TOTAL goes
    through *TOTAL-WATCHDOG* in a thread of its own (%DETACHED-DEXADOR-CALL).
    On Windows dexador's WinHTTP backend writes a NIL header value as \"NIL\"
    and takes its session agent from User-Agent: a removed User-Agent / Host /
@@ -183,22 +182,16 @@
             (let ((dexador.util:*default-user-agent* ""))
               (apply #'%call-dexador url args))
             (apply #'%call-dexador url args)))))
-  (cond
-    (*dexador-request-fn*
-     (apply *dexador-request-fn* url args))
-    #+(and (or windows win32) (not miser))
-    (proxy
-     ;; dexador 0.9.16's WinHTTP backend ignores :proxy and opens its session
-     ;; with WINHTTP_ACCESS_TYPE_NO_PROXY: going direct would bypass the proxy
-     ;; the caller (or the system) configured (#23).
-     (error 'unsupported-operation
-            :operation :proxy
-            :message (format nil "http-backend-dexador: dexador's WinHTTP backend cannot use a proxy (~A); use http-backend-winhttp or http-backend-async" proxy)))
-    #+(and (or windows win32) (not miser))
-    (*total-watchdog*
-     (funcall *total-watchdog* (%detached-dexador-call #'dexador:request url args)))
-    (t
-     (apply #'dexador:request url args))))
+  #+(and (or windows win32) (not miser))
+  (when (and proxy (not *dexador-request-fn*))
+    ;; WinHTTP would bypass the requested proxy (#23).
+    (error 'unsupported-operation
+           :operation :proxy
+           :message (format nil "http-backend-dexador: dexador's WinHTTP backend cannot use a proxy (~A); use http-backend-winhttp or http-backend-async" proxy)))
+  (let ((request (or *dexador-request-fn* #'dexador:request)))
+    (if *total-watchdog*
+        (funcall *total-watchdog* (%detached-dexador-call request url args))
+        (apply request url args))))
 
 ;;; Internals (#57). On Windows dexador runs over winhttp, whose WIN-ERROR
 ;;; condition is not exported. That is the only third-party internal this
