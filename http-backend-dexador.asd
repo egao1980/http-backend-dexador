@@ -1,5 +1,5 @@
 (defsystem "http-backend-dexador"
-  :version "0.3.3"
+  :version "0.3.4"
   :description "dexador sync backend for http-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"

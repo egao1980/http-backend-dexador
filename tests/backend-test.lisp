@@ -408,21 +408,54 @@
     (ok (typep result 'http-timeout-error) (format nil "got ~A" result))
     (ok (< secs 1.5) (format nil "returned after ~,1F s" secs))))
 
+(deftest total-timeout-preserves-request-context
+  (let* ((backend (make-dexador-backend))
+         (client (make-http-client backend :verify nil))
+         (caller (bt:current-thread))
+         (worker nil)
+         (deadline nil)
+         (agent nil)
+         (dexador.util:*default-user-agent* "watchdog-test")
+         (*dexador-request-fn*
+           (lambda (url &rest args)
+             (declare (ignore args))
+             (setf worker (bt:current-thread)
+                   deadline io-socket:*io-deadline*
+                   agent dexador.util:*default-user-agent*)
+             (values (%bytes "ok") 200 (%ht) url))))
+    (send backend client (make-http-request :method :get
+                                            :url "http://example.com/"
+                                            :timeout 5))
+    (ok worker)
+    #+(and sbcl (not (or windows win32)))
+    (ok (eq caller worker) "native SBCL deadline")
+    #-(and sbcl (not (or windows win32)))
+    (ok (not (eq caller worker)) "the watchdog runs the selected request in a worker")
+    (ok deadline "the request sees its I/O deadline")
+    (ok (equal "watchdog-test" agent))))
+
 (deftest send-passes-cookie-jar
   (let* ((backend (make-instance 'dexador-backend))
          (client (make-http-client backend))
          (seen-jar nil)
          (*dexador-request-fn*
-          (lambda (url &key cookie-jar &allow-other-keys)
-            (declare (ignore url))
-            (setf seen-jar cookie-jar)
-            (values #() 200
-                    (%ht "set-cookie" "sid=abc; Path=/")
-                    "https://example.com/"))))
+           (lambda (url &key cookie-jar &allow-other-keys)
+             (declare (ignore url))
+             (setf seen-jar cookie-jar)
+             (values #() 200
+                     (%ht "set-cookie" "sid=abc; Path=/")
+                     "https://example.com/"))))
     (let ((res (send backend client
                      (make-http-request :method :get
                                         :url "https://example.com/"
+                                        :timeout 5
                                         :cookies '(("x" . "1"))))))
+      ;; A timed-out worker may still be using its request jar.
+      #+(and sbcl (not (or windows win32)))
       (ok (eq seen-jar (http-client-cookie-jar client)))
+      #-(and sbcl (not (or windows win32)))
+      (ok (not (eq seen-jar (http-client-cookie-jar client))))
       (ok (plusp (length (cl-cookie:cookie-jar-cookies seen-jar))))
+      (ok (= 2 (length (cl-cookie:cookie-jar-cookies (http-client-cookie-jar client))))
+          "the caller keeps both the request and response cookies")
       (ok (plusp (length (response-cookies res)))))))
