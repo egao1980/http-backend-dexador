@@ -45,7 +45,7 @@
   :in-order-to ((test-op (test-op "http-backend-dexador/tests"))))
 
 (defsystem "http-backend-dexador/tests"
-  :depends-on ("http-backend-dexador" "cl+ssl" "usocket" "bordeaux-threads" "babel" "rove")
+  :depends-on ("http-backend-dexador" "cl+ssl" "usocket" "bordeaux-threads" "babel" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
