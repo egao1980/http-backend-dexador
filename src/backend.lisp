@@ -36,16 +36,6 @@
                                  :test #'string=))))
              (merge-headers client-headers request-headers :keep-removed t)))
 
-(defun %accept-encoding-header (spec)
-  (cond ((null spec) nil)
-        ((eq spec :default) (default-accept-encoding :as :string))
-        ((eq spec t) (default-accept-encoding :as :string))
-        ((stringp spec) spec)
-        ((listp spec)
-         (format nil "~{~(~A~)~^,~}"
-                 (mapcar #'normalize-content-coding spec)))
-        (t (string spec))))
-
 (defun %merge-extra-headers (headers extra)
   (let ((h headers))
     (dolist (pair extra h)
@@ -1016,40 +1006,6 @@
                                       (%redirect-request status url next method headers content))
                  (setf url next))))))
 
-(defun %sleep-before-retry (seconds)
-  (when (and seconds (plusp seconds))
-    (sleep seconds)))
-
-(defun %send-with-retry (request client thunk)
-  "Call THUNK (one request with its redirects, → (values response
-   failed-p)) under the request's or client's HTTP-RETRY policy, as
-   http-backend-async's SEND does (#22). A retryable status (by
-   RETRY-SHOULD-RETRY-P) drops the response, closing a streamed body, and
-   tries again after RETRY-DELAY-SECONDS (Retry-After when the policy
-   respects it); so does an HTTP-ERROR the policy retries (a connection,
-   TLS or timeout failure on a method it allows). When the tries run out the
-   last response is returned, or the last condition signalled."
-  (let ((retry (effective-retry request client))
-        (method (http-request-method request)))
-    (loop for attempt from 1
-          do (multiple-value-bind (res failed)
-                 (handler-case (funcall thunk)
-                   (http-error (e)
-                     (if (retry-should-retry-p retry attempt method :condition e)
-                         (progn (%sleep-before-retry (retry-delay-seconds retry attempt))
-                                nil)
-                         (error e))))
-               (when res
-                 (if (retry-should-retry-p retry attempt method
-                                           :status (response-status res)
-                                           :response res)
-                     (let ((body (response-body res)))
-                       (when (streamp body)
-                         (ignore-errors (close body)))
-                       (%sleep-before-retry
-                        (retry-delay-seconds retry attempt :response res)))
-                     (return (values res failed))))))))
-
 (defmethod send ((backend dexador-backend) client request &key)
   ;; Dexador is HTTP/1.1 only — refuse forced HTTP/2 up front.
   (ensure-http-version-available
@@ -1060,7 +1016,7 @@
          (method (http-request-method request))
          (headers (%merge-headers (http-client-headers client)
                                   (http-request-headers request)))
-         (ae (%accept-encoding-header (http-request-accept-encoding request)))
+         (ae (accept-encoding-header-value (http-request-accept-encoding request)))
          (max-redirects (or (http-request-max-redirects request)
                             (http-client-max-redirects client)
                             5))
@@ -1179,7 +1135,7 @@
                                       :http-version :http/1.1
                                       :request request)))))
             (multiple-value-bind (res failed)
-                (%send-with-retry
+                (call-with-retry
                  request client
                  (lambda ()
                    (handler-bind
