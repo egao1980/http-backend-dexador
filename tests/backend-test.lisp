@@ -437,25 +437,21 @@
 (deftest send-passes-cookie-jar
   (let* ((backend (make-instance 'dexador-backend))
          (client (make-http-client backend))
-         (seen-jar nil)
+         (sent '())
          (*dexador-request-fn*
            (lambda (url &key cookie-jar &allow-other-keys)
-             (declare (ignore url))
-             (setf seen-jar cookie-jar)
+             (push (cookie-header-value cookie-jar url) sent)
              (values #() 200
                      (%ht "set-cookie" "sid=abc; Path=/")
                      "https://example.com/"))))
-    (let ((res (send backend client
-                     (make-http-request :method :get
-                                        :url "https://example.com/"
-                                        :timeout 5
-                                        :cookies '(("x" . "1"))))))
-      ;; A timed-out worker may still be using its request jar.
-      #+(and sbcl (not (or windows win32)))
-      (ok (eq seen-jar (http-client-cookie-jar client)))
-      #-(and sbcl (not (or windows win32)))
-      (ok (not (eq seen-jar (http-client-cookie-jar client))))
-      (ok (plusp (length (cl-cookie:cookie-jar-cookies seen-jar))))
-      (ok (= 2 (length (cl-cookie:cookie-jar-cookies (http-client-cookie-jar client))))
-          "the caller keeps both the request and response cookies")
-      (ok (plusp (length (response-cookies res)))))))
+    (flet ((request (&optional cookies)
+             (send backend client
+                   (make-http-request :method :get
+                                      :url "https://example.com/"
+                                      :timeout 5
+                                      :cookies cookies))))
+      (ok (equal '("sid") (mapcar #'cl-cookie:cookie-name
+                                  (response-cookies (request '(("x" . "1")))))))
+      (request))
+    ;; the client keeps the server's cookie; the request's went out once
+    (ok (equal '("x=1" "sid=abc") (reverse sent)))))

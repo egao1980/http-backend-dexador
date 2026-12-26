@@ -1,11 +1,11 @@
 (defsystem "http-backend-dexador"
-  :version "0.3.4"
+  :version "0.3.5"
   :description "dexador sync backend for http-protocol"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on (
-               ;; 0.8.0: http-response-too-large, client-response-limit, capped decode (#59)
-               (:version "http-protocol" "0.8.0")
+               ;; 0.14.0: call-with-retry, accept-encoding-header-value (#75)
+               (:version "http-protocol" "0.14.0")
                ;; egao1980/dexador fork: absolute-form to an HTTP proxy (0.9.16.1, #23),
                ;; non-blocking LISTEN on body streams (0.9.16.2, #45), refused
                ;; CONNECT, no resend on a read timeout, NIL Content-Type (0.9.16.3), a failed
