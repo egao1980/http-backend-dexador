@@ -72,6 +72,29 @@
                     (%request-lines log))
              (format nil "the origin saw ~S" (%request-lines log))))))))
 
+(deftest trace-context-stays-with-the-first-origin
+  ;; #77: like Authorization
+  (flet ((sent (head)
+           (loop for header in '("traceparent: 00-4bf9" "baggage: tenant=7")
+                 collect (and (search header head :test #'char-equal) t))))
+    (%call-with-origin
+     '()
+     (lambda (other-port other-log)
+       (%call-with-origin
+        `(("/a" "302 Found" "Location: /b")
+          ("/b" "302 Found" ,(format nil "Location: http://127.0.0.1:~D/c" other-port)))
+        (lambda (port log)
+          (let ((res (%send-to port :get "/a"
+                                    :headers '(("traceparent" . "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"))
+                                    :trace-context t
+                                    :trace-baggage '(("tenant" "7")))))
+            (ok (and (typep res 'http-response) (= 200 (response-status res)))
+                (%describe-outcome res)))
+          (ok (equal '((t t) (t t)) (mapcar (lambda (entry) (sent (car entry))) (car log)))
+              "both requests to the first origin")
+          (ok (equal '((nil nil)) (mapcar (lambda (entry) (sent (car entry))) (car other-log)))
+              "not the one to the other")))))))
+
 (deftest post-redirect-get-drops-the-body
   (testing "POST /form :form-data → 303 /done: GET /done without a body or body headers"
     (%call-with-origin

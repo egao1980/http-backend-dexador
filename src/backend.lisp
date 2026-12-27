@@ -13,6 +13,8 @@
   (declare (ignore backend))
   '(:http/1.1))
 
+(defmethod backend-drops-trace-context-p ((backend dexador-backend)) t)
+
 (defun make-dexador-backend ()
   "Return a DEXADOR-BACKEND. The Content-Encoding backends (gzip / deflate,
    br, zstd) load with this system, so this never calls ASDF: safe inside a
@@ -966,7 +968,8 @@
                          '("content-type" "content-length" "content-encoding"
                            "transfer-encoding"))
                        (unless (%same-origin-p url next)
-                         '("authorization" "proxy-authorization" "cookie")))))
+                         (list* "authorization" "proxy-authorization" "cookie"
+                                +trace-header-names+)))))
     (values next-method
             (remove-if (lambda (header) (member (car header) drop :test #'string-equal))
                        headers)
